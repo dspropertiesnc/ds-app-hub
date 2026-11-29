@@ -34,11 +34,27 @@
   .note{border-left:3px solid var(--accent);padding:2px 0 2px 8px;margin:6px 0}
   .note.unauthorized_pet{border-color:#c62828}
   .msg{font-size:12px;margin-top:6px}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{background:#fff;color:var(--ink,#333);border:0;border-radius:0;padding:6px 12px;font-weight:600}
+  .seg button.on{background:var(--accent);color:#fff}
+  #map{height:520px;border:1px solid var(--line);border-radius:10px;margin-bottom:12px;display:none}
+  .route{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:12px;display:none}
+  .route ol{margin:8px 0 0 18px;padding:0;font-size:13px}
+  .route li{margin:3px 0}
+  td.pick{width:28px;text-align:center}
+  .num{display:inline-block;background:var(--accent);color:#fff;border-radius:999px;font-size:11px;font-weight:700;width:20px;height:20px;line-height:20px;text-align:center}
 {% endblock %}
 {% block content %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <h1>Inspection Schedule</h1>
 <p class="sub">History comes from RentCheck plus the reports synced into Rentvine. 12-month leases: a walkthrough 90 days after the start and 90 days before the end. Month-to-month and leases over 18 months: every 6 months. 1560 NC Hwy 68: once a year. Room-for-rent units aren't listed. Click a row for tenants, pets, occupants and contact buttons.</p>
 
+<div class="bar">
+  <span class="seg"><button id="vList" class="on">List</button><button id="vMap">Map</button></span>
+  <button class="sec" id="pickOverdue">Select overdue</button>
+  <button id="planBtn" disabled>Plan route (0)</button>
+</div>
 <div class="bar">
   <span class="chip on" data-f="due">Overdue + due soon</span>
   <span class="chip" data-f="overdue">Overdue</span>
@@ -52,10 +68,20 @@
 </div>
 <div class="msg" id="job"></div>
 <div id="hiddenBox" style="display:none;margin-bottom:12px"></div>
+<div class="route" id="routeBox">
+  <div class="bar" style="margin:0">
+    <b>Route</b>
+    <label class="muted" style="font-size:13px">Start <select id="rStart"><option value="office">Office (2601 Oakcrest Ave)</option><option value="me">My current location</option></select></label>
+    <label class="muted" style="font-size:13px"><input type="checkbox" id="rRound" checked> Come back to start</label>
+    <button class="sec" id="rClear">Clear selection</button>
+  </div>
+  <div id="routeOut" class="msg"></div>
+</div>
+<div id="map"></div>
 
 <table>
-  <thead><tr><th style="width:92px">Status</th><th>Address</th><th style="width:150px">Last inspection</th><th style="width:170px">Next due</th><th>Tenants</th><th style="width:110px">Pets</th><th style="width:80px">Occupants</th></tr></thead>
-  <tbody id="rows"><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
+  <thead><tr><th class="pick" title="Add to route">✓</th><th style="width:92px">Status</th><th>Address</th><th style="width:150px">Last inspection</th><th style="width:170px">Next due</th><th>Tenants</th><th style="width:110px">Pets</th><th style="width:80px">Occupants</th></tr></thead>
+  <tbody id="rows"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
 </table>
 
 <script>
@@ -106,13 +132,14 @@ function render(){
   document.querySelector('[data-f="soon"]').textContent = `Due soon (${c.soon||0})`;
   document.querySelector('[data-f="all"]').textContent = `All (${(DATA.rows||[]).length})`;
   const rows = (DATA.rows||[]).filter(rowMatches);
-  if(!DATA.rows || !DATA.rows.length){ $("#rows").innerHTML = `<tr><td colspan="7" class="muted">No schedule yet. Click “Refresh from Rentvine” to build it (about a minute).</td></tr>`; return; }
-  if(!rows.length){ $("#rows").innerHTML = `<tr><td colspan="7" class="muted">Nothing here. Try “All”.</td></tr>`; return; }
+  if(!DATA.rows || !DATA.rows.length){ $("#rows").innerHTML = `<tr><td colspan="8" class="muted">No schedule yet. Click “Refresh from Rentvine” to build it (about a minute).</td></tr>`; return; }
+  if(!rows.length){ $("#rows").innerHTML = `<tr><td colspan="8" class="muted">Nothing here. Try “All”.</td></tr>`; return; }
   $("#rows").innerHTML = rows.map(r => {
     const dd = daysFrom(r.due);
     const dueTxt = r.never ? `<b>Schedule now</b>` : r.due ? `${fd(r.due)} <span class="muted">(${dd < 0 ? (-dd) + " days late" : dd === 0 ? "today" : "in " + dd + " days"})</span>` : `<span class="muted">${esc(r.reason)}</span>`;
     const tags = (r.lease_status === "pending" ? `<span class="tag">Starts ${fd(r.start)}</span>` : "") + (r.month_to_month ? `<span class="tag">Month-to-month</span>` : "") + (r.annual ? `<span class="tag">Yearly</span>` : "") + (r.notes.some(n => n.kind === "unauthorized_pet") ? `<span class="tag" style="background:#fde8e8;color:#b71c1c">Unauthorized pet noted</span>` : "");
     const main = `<tr class="row ${openId===r.lease_id?"open":""}" data-id="${r.lease_id}">
+      <td class="pick">${r.lat ? `<input type="checkbox" class="pk" data-id="${r.lease_id}" ${PICK.has(r.lease_id)?"checked":""}>` : `<span class="muted" title="No map location in Rentvine">–</span>`}</td>
       <td><span class="st ${r.status}">${LABEL[r.status]||r.status}</span></td>
       <td><b>${esc(r.address)}</b>${tags}<div class="muted">${esc(r.city)}</div></td>
       <td>${r.last ? fd(r.last.date) + `<div class="muted">${esc(r.last.template.replace(/^D&S\s*-?\s*/,""))}</div>` : `<span class="muted">None on record</span>`}</td>
@@ -123,6 +150,8 @@ function render(){
     return main + (openId === r.lease_id ? detail(r) : "");
   }).join("");
   document.querySelectorAll("tr.row").forEach(tr => tr.onclick = () => { openId = openId === tr.dataset.id ? null : tr.dataset.id; render(); });
+  document.querySelectorAll("input.pk").forEach(cb => { cb.onclick = e => e.stopPropagation(); cb.onchange = () => togglePick(cb.dataset.id, cb.checked); });
+  drawMap(rows);
   if(openId) wireDetail(rows.find(r => r.lease_id === openId));
 }
 
@@ -141,7 +170,7 @@ function detail(r){
   const notes = r.notes.map(n => `<div class="note ${n.kind}"><b>${esc(n.label)}</b> · ${fd(n.ts)}${n.author ? " · " + esc(n.author) : ""}<br>${esc(n.text)}</div>`).join("");
   const phones = people.map(t => t.phone).filter(Boolean), emails = people.map(t => t.email).filter(Boolean);
   const msg = `Hi ${firstNames(r)}, this is Doss & Spaulding Properties. It's time for the routine walkthrough at ${r.address}. What days and times work for you over the next week?`;
-  return `<tr class="detail"><td colspan="7"><div class="grid">
+  return `<tr class="detail"><td colspan="8"><div class="grid">
     <div class="box"><h3>Tenants</h3>${tenants}<h3 style="margin-top:12px">Occupants</h3>${occ}</div>
     <div class="box"><h3>Pets / animals</h3>${pets}<h3 style="margin-top:12px">Lease</h3>${lease}</div>
     <div class="box"><h3>Inspections</h3>${insp}<p class="muted">Next: ${r.due ? fd(r.due) : "—"} (${esc(r.reason)})</p></div>
@@ -194,6 +223,101 @@ function wireDetail(r){
     catch(err){ alert(err.message); }
   };
 }
+
+// ---------- route planner ----------
+const PICK = new Set();
+let MAP = null, LAYER = null, ROUTE = null, VIEW = "list", OFFICE = null;
+const COLOR = {overdue: "#c62828", soon: "#d98b1c", ok: "#2e7d32", done: "#888"};
+function togglePick(id, on){ if(on) PICK.add(id); else PICK.delete(id); ROUTE = null; updatePickUI(); render(); }
+function updatePickUI(){
+  $("#planBtn").textContent = `Plan route (${PICK.size})`; $("#planBtn").disabled = PICK.size < 1;
+  $("#routeBox").style.display = PICK.size ? "block" : "none";
+  if(!ROUTE) $("#routeOut").innerHTML = PICK.size ? `<span class="muted">${PICK.size} stop${PICK.size==1?"":"s"} selected. Click “Plan route”.</span>` : "";
+}
+function hav(a, b){ const R = 3958.8, t = x => x * Math.PI / 180; const dLa = t(b.lat - a.lat), dLo = t(b.lng - a.lng);
+  const h = Math.sin(dLa/2)**2 + Math.cos(t(a.lat)) * Math.cos(t(b.lat)) * Math.sin(dLo/2)**2; return 2 * R * Math.asin(Math.sqrt(h)); }
+function pathLen(p){ let t = 0; for(let i = 1; i < p.length; i++) t += hav(p[i-1], p[i]); return t; }
+function optimize(start, stops, round){
+  // nearest neighbor, then 2-opt; straight-line miles are a good proxy across the Triad
+  let rem = stops.slice(), cur = start, order = [];
+  while(rem.length){ let bi = 0, bd = Infinity; rem.forEach((s, i) => { const d = hav(cur, s); if(d < bd){ bd = d; bi = i; } }); cur = rem.splice(bi, 1)[0]; order.push(cur); }
+  let pts = [start, ...order, ...(round ? [start] : [])], best = pathLen(pts), improved = true, guard = 0;
+  const last = round ? pts.length - 2 : pts.length - 1;
+  while(improved && guard++ < 200){ improved = false;
+    for(let i = 1; i < last; i++) for(let k = i + 1; k <= last; k++){
+      const np = pts.slice(0, i).concat(pts.slice(i, k + 1).reverse(), pts.slice(k + 1)); const l = pathLen(np);
+      if(l < best - 1e-9){ pts = np; best = l; improved = true; } } }
+  return {stops: pts.slice(1, round ? -1 : undefined), miles: best};
+}
+const place = r => `${r.address}, ${r.city}, ${r.state || "NC"}`;
+function mapsLinks(start, stops, round){
+  const fmt = p => encodeURIComponent(p.q || `${p.lat},${p.lng}`);
+  const seq = [start, ...stops, ...(round ? [start] : [])], links = [];
+  for(let i = 0; i < seq.length - 1; i += 10){
+    const leg = seq.slice(i, Math.min(i + 11, seq.length)); if(leg.length < 2) break;
+    const o = leg[0], d = leg[leg.length - 1], w = leg.slice(1, -1);
+    links.push("https://www.google.com/maps/dir/?api=1&travelmode=driving" + (o.me ? "" : "&origin=" + fmt(o)) + "&destination=" + fmt(d) + (w.length ? "&waypoints=" + w.map(fmt).join("%7C") : ""));
+  }
+  return links;
+}
+async function officeLoc(){
+  if(OFFICE) return OFFICE;
+  try{ const c = JSON.parse(localStorage.getItem("ds-office") || "null"); if(c){ OFFICE = c; return c; } }catch(e){}
+  try{
+    const r = await fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + encodeURIComponent("2601 Oakcrest Ave, Greensboro, NC 27408"));
+    const d = await r.json(); if(d[0]){ OFFICE = {lat: +d[0].lat, lng: +d[0].lon, q: "2601 Oakcrest Ave, Greensboro, NC 27408", label: "Office"}; try{ localStorage.setItem("ds-office", JSON.stringify(OFFICE)); }catch(e){} return OFFICE; }
+  }catch(e){}
+  return null;
+}
+function myLoc(){ return new Promise((res, rej) => { if(!navigator.geolocation) return rej(new Error("This browser can't share its location.")); navigator.geolocation.getCurrentPosition(p => res({lat: p.coords.latitude, lng: p.coords.longitude, me: true, label: "Your location"}), () => rej(new Error("Location permission was denied.")), {timeout: 10000}); }); }
+async function planRoute(){
+  const rows = (DATA.rows || []).filter(r => PICK.has(r.lease_id) && r.lat);
+  if(!rows.length) return;
+  $("#routeOut").textContent = "Planning…";
+  let start;
+  try{ start = $("#rStart").value === "me" ? await myLoc() : await officeLoc(); }catch(e){ $("#routeOut").innerHTML = `<span class="err">${esc(e.message)}</span>`; return; }
+  if(!start){ start = {lat: rows[0].lat, lng: rows[0].lng, q: place(rows[0]), label: "First stop"}; }
+  const stops = rows.map(r => ({lat: r.lat, lng: r.lng, q: place(r), row: r}));
+  const round = $("#rRound").checked;
+  const res = optimize(start, stops, round);
+  ROUTE = {start, stops: res.stops, round, miles: res.miles};
+  const links = mapsLinks(start, res.stops, round);
+  $("#routeOut").innerHTML = `<b>${res.stops.length} stop${res.stops.length==1?"":"s"}</b> · about ${Math.round(res.miles * 1.3)} driving miles${round ? " round trip" : ""} (straight-line estimate)
+    <ol>${res.stops.map(s => `<li><b>${esc(s.row.address)}</b> <span class="st ${s.row.status}">${LABEL[s.row.status]}</span> ${s.row.pets.length ? "· " + esc(s.row.pets.map(p => p.type).join(", ")) : '· <span class="keyok">No pets</span>'} · ${esc(s.row.tenants.map(t => t.name.split(" ")[0]).join(", "))}${s.row.tenants[0] && s.row.tenants[0].phone ? ` · <a href="tel:${esc(s.row.tenants[0].phone)}">${esc(s.row.tenants[0].phone)}</a>` : ""}</li>`).join("")}</ol>
+    <div class="bar" style="margin:8px 0 0">${links.map((l, i) => `<a href="${l}" target="_blank" rel="noopener"><button>Open in Google Maps${links.length > 1 ? " (part " + (i + 1) + " of " + links.length + ")" : ""}</button></a>`).join(" ")}</div>`;
+  if(VIEW !== "map") setView("map"); else drawMap((DATA.rows || []).filter(rowMatches));
+}
+function setView(v){
+  VIEW = v; $("#vList").classList.toggle("on", v === "list"); $("#vMap").classList.toggle("on", v === "map");
+  $("#map").style.display = v === "map" ? "block" : "none";
+  document.querySelector("table").style.display = v === "map" ? "none" : "table";
+  if(v === "map"){ if(!MAP && window.L){ MAP = L.map("map").setView([36.07, -79.85], 10); L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, attribution: "&copy; OpenStreetMap"}).addTo(MAP); } setTimeout(() => { if(MAP){ MAP.invalidateSize(); drawMap((DATA.rows || []).filter(rowMatches)); } }, 50); }
+}
+function drawMap(rows){
+  if(!MAP || VIEW !== "map") return;
+  if(LAYER) LAYER.remove();
+  LAYER = L.layerGroup().addTo(MAP);
+  const pts = [];
+  const order = ROUTE ? new Map(ROUTE.stops.map((s, i) => [s.row.lease_id, i + 1])) : new Map();
+  rows.concat((DATA.rows || []).filter(r => PICK.has(r.lease_id) && !rows.includes(r))).forEach(r => {
+    if(!r.lat) return; pts.push([r.lat, r.lng]);
+    const picked = PICK.has(r.lease_id);
+    const m = order.has(r.lease_id)
+      ? L.marker([r.lat, r.lng], {icon: L.divIcon({className: "", html: `<span class="num" style="background:${COLOR[r.status]}">${order.get(r.lease_id)}</span>`, iconSize: [20, 20]})})
+      : L.circleMarker([r.lat, r.lng], {radius: picked ? 9 : 7, color: picked ? "#000" : "#fff", weight: picked ? 3 : 1, fillColor: COLOR[r.status] || "#888", fillOpacity: .9});
+    m.bindTooltip(`${esc(r.address)} · ${LABEL[r.status]}${r.due && !r.never ? " · due " + fd(r.due) : ""}${r.pets.length ? " · " + esc(r.pets.map(p => p.type).join(", ")) : " · no pets"}`);
+    m.on("click", () => togglePick(r.lease_id, !PICK.has(r.lease_id)));
+    m.addTo(LAYER);
+  });
+  if(ROUTE){ const line = [ROUTE.start, ...ROUTE.stops, ...(ROUTE.round ? [ROUTE.start] : [])].map(p => [p.lat, p.lng]); L.polyline(line, {color: "#8a6d3b", weight: 3, opacity: .8, dashArray: "6 6"}).addTo(LAYER); L.circleMarker([ROUTE.start.lat, ROUTE.start.lng], {radius: 7, color: "#000", fillColor: "#fff", fillOpacity: 1}).bindTooltip(ROUTE.start.label || "Start").addTo(LAYER); pts.push([ROUTE.start.lat, ROUTE.start.lng]); }
+  if(pts.length) MAP.fitBounds(pts, {padding: [30, 30], maxZoom: 14});
+}
+$("#vList").onclick = () => setView("list");
+$("#vMap").onclick = () => setView("map");
+$("#pickOverdue").onclick = () => { (DATA.rows || []).forEach(r => { if(r.status === "overdue" && r.lat) PICK.add(r.lease_id); }); ROUTE = null; updatePickUI(); render(); };
+$("#planBtn").onclick = planRoute;
+$("#rClear").onclick = () => { PICK.clear(); ROUTE = null; updatePickUI(); render(); };
+$("#rStart").onchange = $("#rRound").onchange = () => { if(ROUTE) planRoute(); };
 
 async function load(){
   DATA = await api("schedule");

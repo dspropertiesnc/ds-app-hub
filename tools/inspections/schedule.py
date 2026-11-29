@@ -218,6 +218,9 @@ def build(progress=None):
             "lease_id": str(lease.get("leaseID")), "unit_id": str(unit.get("unitID") or lease.get("unitID") or ""),
             "property_id": str(prop.get("propertyID") or lease.get("propertyID") or ""),
             "address": label, "city": unit.get("city") or prop.get("city") or "",
+            "state": unit.get("stateID") or prop.get("stateID") or "NC",
+            "lat": _coord(unit.get("latitude") or prop.get("latitude")),
+            "lng": _coord(unit.get("longitude") or prop.get("longitude")),
             "lease_status": "pending" if str(lease.get("primaryLeaseStatusID")) == "1" else "active",
             "start": start.isoformat() if start else "", "end": end.isoformat() if end else "",
             "move_in": lease.get("moveInDate") or "", "month_to_month": mtm, "annual": annual,
@@ -236,6 +239,14 @@ def build(progress=None):
     store.log("schedule", "Rebuilt the inspection schedule: %d overdue, %d due within %d days, %d units" % (
         result["counts"]["overdue"], result["counts"]["soon"], SOON, len(rows)))
     return {"units": len(rows), "counts": result["counts"]}
+
+
+def _coord(v):
+    try:
+        f = float(v)
+        return f if f else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _dedupe(items):
