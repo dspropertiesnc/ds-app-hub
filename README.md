@@ -289,6 +289,13 @@ Next: new-property inspections (D&S New Vacant / New Occupied) -> filter sizes a
 HVAC and water heater fuel into the unit's Rentvine custom fields, and appliances with serial numbers, through a
 review screen first.
 
+**Route planner (Inspection Schedule).** List or Map view (Leaflet + OpenStreetMap, using each unit's
+latitude/longitude from Rentvine). Tick units in the list or click them on the map ("Select overdue" picks every
+overdue unit), then "Plan route": stops are ordered by nearest-neighbor plus 2-opt on straight-line distance, from
+the office (2601 Oakcrest Ave, geocoded once in the browser) or the inspector's current location, optionally back
+to the start. "Open in Google Maps" opens turn-by-turn directions (split into parts of 10 stops). Each stop shows
+status, pets and the first tenant's phone.
+
 **Move-in inspections.** "Set up the move-in automation" (Inspections page) creates a RentCheck automation: the
 D&S Move-in template goes to the current residents on the lease start date, due `MOVEIN_DUE_DAYS` (5) days later,
 for every unit. It refuses if a move-in automation already exists. Exceptions (e.g. 1401 Pebble Dr: lease starts
