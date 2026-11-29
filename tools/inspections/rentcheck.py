@@ -186,21 +186,21 @@ def get_inspection(inspection_id):
 
 
 def features(inspection_id):
-    """Every feature (item) of an inspection, following the cursor."""
+    """Every feature (item) of an inspection. Pages are ~5 MB; the next page's cursor is the last feature's id,
+    and the response's total_results says when we have them all."""
     out, cursor = [], ""
     for _ in range(40):
         payload = get("/v2/inspections/%s/features" % urllib.parse.quote(str(inspection_id)), {"cursor": cursor})
         rows = _list(payload, "features")
         out.extend(rows)
-        d = _data(payload)
-        nxt = None
-        if isinstance(payload, dict):
-            nxt = payload.get("next_cursor") or payload.get("cursor")
-        if not nxt and isinstance(d, dict):
-            nxt = d.get("next_cursor") or d.get("cursor")
-        if not rows or not nxt or nxt == cursor:
+        try:
+            total = int((payload or {}).get("total_results") or 0)
+        except (TypeError, ValueError, AttributeError):
+            total = 0
+        last_id = rows[-1].get("id") if rows and isinstance(rows[-1], dict) else None
+        if not rows or not last_id or last_id == cursor or (total and len(out) >= total) or not total:
             break
-        cursor = nxt
+        cursor = last_id
     return out
 
 
@@ -221,12 +221,14 @@ def summary(insp):
         return {}
     addr = _pick(insp, "property.address", "property.full_address", "unit.address", "address",
                  "property_address", "label")
+    unit_line = _pick(insp, "property.address_2", "unit.address_2")
     city = _pick(insp, "property.city", "unit.city", "city")
     tmpl = _pick(insp, "inspection_template.name", "inspection_template.display_name", "template.name",
                  "inspection_type", "label")
     return {
         "id": str(_pick(insp, "id", "inspection_id") or ""),
         "address": addr if isinstance(addr, str) else json.dumps(addr)[:80],
+        "unit": unit_line if isinstance(unit_line, str) else "",
         "city": city if isinstance(city, str) else "",
         "template": tmpl if isinstance(tmpl, str) else "",
         "status": str(_pick(insp, "inspection_status", "status") or ""),
