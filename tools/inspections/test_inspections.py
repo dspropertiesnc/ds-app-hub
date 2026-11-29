@@ -321,6 +321,26 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(rows["221"]["lease_status"], "pending")
 
 
+class JobResumeTests(unittest.TestCase):
+    def test_resumes_schedule_refresh_after_restart(self):
+        store.set("job_running", json.dumps({"kind": "schedule",
+                                             "started": datetime.datetime.utcnow().isoformat() + "Z"}))
+        with mock.patch.object(pipeline, "start_job", return_value=True) as sj:
+            self.assertTrue(pipeline.resume_interrupted_job())
+        self.assertEqual(sj.call_args[0][0], "schedule")
+        self.assertEqual(store.get("job_running"), "")
+
+    def test_ignores_old_or_other_jobs(self):
+        store.set("job_running", json.dumps({"kind": "sharing apply",
+                                             "started": datetime.datetime.utcnow().isoformat() + "Z"}))
+        with mock.patch.object(pipeline, "start_job") as sj:
+            self.assertFalse(pipeline.resume_interrupted_job())
+        store.set("job_running", json.dumps({"kind": "schedule", "started": "2020-01-01T00:00:00Z"}))
+        with mock.patch.object(pipeline, "start_job") as sj2:
+            self.assertFalse(pipeline.resume_interrupted_job())
+        sj.assert_not_called(); sj2.assert_not_called()
+
+
 class MoveInTests(unittest.TestCase):
     def setUp(self):
         store.init()
