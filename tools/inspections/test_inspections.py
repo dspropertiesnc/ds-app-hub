@@ -587,6 +587,112 @@ class NewPropertyTests(unittest.TestCase):
         self.assertEqual(rev["proposal"]["source"], "answers")
 
 
+class AppointmentTests(unittest.TestCase):
+    FACTS_NO_PETS = {"tenants": [{"name": "Pat Doe", "phone": "336-555-0101", "email": "pat@x.com"},
+                                 {"name": "Sam Roe", "phone": "336-555-0102", "email": ""}],
+                     "pets": [], "pet_notes": [], "address": "1904 Hardie St", "unit_id": "54"}
+
+    def setUp(self):
+        store.init()
+        store.save_staff([{"id": "brooks", "name": "Brooks", "role": "Inspector", "email": "brooks@x.com",
+                           "phone": ""}])
+        from tools.inspections import appts
+        self.appts = appts
+        self.now = datetime.datetime(2026, 12, 1, 9, 0)
+        self.p = [mock.patch.object(appts, "now", return_value=self.now),
+                  mock.patch.object(appts, "lease_facts", return_value=dict(self.FACTS_NO_PETS)),
+                  mock.patch.object(appts.gcal, "configured", return_value=True),
+                  mock.patch.object(appts.gcal, "create_event", return_value=("ev1", "https://cal/ev1")),
+                  mock.patch.object(appts.gcal, "update_event", return_value=("ev1", "https://cal/ev1")),
+                  mock.patch.object(appts.gcal, "cancel_event"),
+                  mock.patch.object(appts.contact, "send_text")]
+        self.m = [x.start() for x in self.p]
+        self.text = self.m[-1]
+
+    def tearDown(self):
+        for x in self.p:
+            x.stop()
+
+    def test_book_invites_and_texts(self):
+        a = self.appts.book("94", "2026-12-03", "10:00", "brooks", author="Katie")
+        self.assertEqual((a["start"], a["end"], a["status"], a["gcal_event_id"]),
+                         ("2026-12-03T10:00:00", "2026-12-03T10:30:00", "scheduled", "ev1"))
+        attendees = self.m[3].call_args[0][1]
+        self.assertEqual(attendees, ["brooks@x.com", "pat@x.com"])
+        phones, body = self.text.call_args[0][0], self.text.call_args[0][1]
+        self.assertEqual(phones, ["336-555-0101", "336-555-0102"])
+        self.assertIn("Hi Pat and Sam", body)
+        self.assertIn("Thu, Dec 3 at 10:00 AM with Brooks", body)
+        self.assertIn("/inspections/visit/" + a["token"], body)
+        self.assertNotIn("\u2014", body)
+
+    def test_key_entry_rules(self):
+        with mock.patch.object(self.appts, "lease_facts", return_value=dict(self.FACTS_NO_PETS, pets=[{"type": "Dog"}])):
+            with self.assertRaisesRegex(ValueError, "dog"):
+                self.appts.book("95", "2026-12-04", "09:00", "brooks", key_entry=True, end_time="12:00")
+        with self.assertRaisesRegex(ValueError, "24 hours"):
+            self.appts.book("94", "2026-12-01", "15:00", "brooks", key_entry=True, end_time="17:00")
+        a = self.appts.book("94", "2026-12-04", "09:00", "brooks", key_entry=True, end_time="12:00")
+        self.assertEqual(a["end"], "2026-12-04T12:00:00")
+        self.assertIn("between 9:00 AM and 12:00 PM", self.text.call_args[0][1])
+        self.assertIn("key", self.text.call_args[0][1])
+
+    def test_conflicts_and_reschedule_and_cancel(self):
+        a = self.appts.book("94", "2026-12-05", "10:00", "brooks")
+        with self.assertRaisesRegex(ValueError, "Book anyway"):
+            self.appts.book("96", "2026-12-05", "10:15", "brooks")
+        b = self.appts.reschedule(a["id"], "2026-12-06", "13:30")
+        self.assertEqual((b["start"], b["end"]), ("2026-12-06T13:30:00", "2026-12-06T14:00:00"))
+        self.m[4].assert_called_once()
+        self.assertIn("has moved to Sun, Dec 6 at 1:30 PM", self.text.call_args[0][1])
+        c = self.appts.cancel(a["id"], "Tenant traveling")
+        self.assertEqual(c["status"], "cancelled")
+        self.m[5].assert_called_once_with("ev1")
+        with self.assertRaises(ValueError):
+            self.appts.cancel(a["id"])
+
+    def test_tenant_request_and_reminder(self):
+        a = self.appts.book("94", "2026-12-02", "10:00", "brooks")
+        store.update_appointment(a["id"], created="2026-11-30T15:00:00+00:00",
+                                 history=[{"at": "2026-11-30T15:00:00+00:00", "what": "Booked", "by": ""}])
+        self.text.reset_mock()
+        with mock.patch.object(self.appts, "now", return_value=datetime.datetime(2026, 12, 1, 8, 0)):
+            self.assertEqual(self.appts.send_reminders()["sent"], 0)        # before 10 AM
+        with mock.patch.object(self.appts, "now", return_value=datetime.datetime(2026, 12, 1, 10, 5)):
+            self.assertEqual(self.appts.send_reminders()["sent"], 1)
+            self.assertEqual(self.appts.send_reminders()["sent"], 0)        # only once
+        self.assertIn("tomorrow, Wed, Dec 2 at 10:00 AM", self.text.call_args[0][1])
+        from tools.inspections import slack as sl
+        with mock.patch.object(sl, "configured", return_value=True), mock.patch.object(sl, "_api") as post:
+            r = self.appts.tenant_request(a["token"], "reschedule", "Any weekday after 3")
+        self.assertIn("asked to reschedule", post.call_args[0][1]["text"])
+        self.assertEqual(r["status"], "reschedule_requested")
+        self.assertEqual(r["tenant_request"]["message"], "Any weekday after 3")
+
+    def test_calendar_event_body(self):
+        from tools.inspections import gcal
+        appt = {"id": 7, "address": "1904 Hardie St", "kind": "Biannual walkthrough", "start": "2026-12-03T10:00:00",
+                "end": "2026-12-03T10:30:00", "key_entry": False}
+        b = gcal._event_body(appt, ["Brooks@x.com", "brooks@x.com", "pat@x.com", ""], "desc")
+        self.assertEqual(b["summary"], "Inspection: 1904 Hardie St (Biannual walkthrough)")
+        self.assertEqual(b["start"], {"dateTime": "2026-12-03T10:00:00", "timeZone": "America/New_York"})
+        self.assertEqual([a["email"] for a in b["attendees"]], ["brooks@x.com", "pat@x.com"])
+
+    def test_visit_page_is_public(self):
+        a = self.appts.book("94", "2026-12-07", "11:00", "brooks")
+        import app as hub
+        with mock.patch.object(hub, "APP_PASSWORD", "secret"):
+            c = hub.app.test_client()
+            self.assertEqual(c.get("/inspections/appointments").status_code, 302)       # staff page needs sign-in
+            page = c.get("/inspections/visit/" + a["token"])
+            self.assertEqual(page.status_code, 200)
+            self.assertIn(b"I need a different time", page.data)
+            self.assertEqual(c.get("/inspections/visit/nope").status_code, 404)
+            r = c.post("/inspections/visit/" + a["token"], json={"what": "cancel", "message": "Out of town"})
+            self.assertEqual(r.status_code, 200)
+        self.assertEqual(store.appointment(a["id"])["status"], "cancel_requested")
+
+
 class ChatTests(unittest.TestCase):
     def test_tool_loop_requires_confirm(self):
         from tools.inspections import assistant

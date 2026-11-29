@@ -6,3 +6,5 @@ anthropic>=0.40
 gunicorn>=21.0
 reportlab>=4.0
 pypdf>=4.0
+google-auth>=2.20
+requests>=2.31
