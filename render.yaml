@@ -51,6 +51,10 @@ services:
         sync: false          # RentCheck > Settings > Integrations > RentCheck REST API > App ID
       - key: RENTCHECK_APP_SECRET
         sync: false          # same card > App Secret
+      - key: RENTCHECK_EMAIL
+        sync: false          # RentCheck login the hub signs in as (bearer token for the API)
+      - key: RENTCHECK_PASSWORD
+        sync: false          # that login's password
       - key: SLACK_BOT_TOKEN
         sync: false          # "D&S Tools Hub" Slack app > OAuth & Permissions > Bot User OAuth Token
       - key: SLACK_MAINTENANCE_CHANNEL

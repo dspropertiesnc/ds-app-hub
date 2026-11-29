@@ -19,6 +19,7 @@ def status():
     s = store.all_settings()
     return {
         "rentcheck": rentcheck.configured(),
+        "rentcheck_missing": rentcheck.missing(),
         "rentvine": rv.configured(),
         "slack": slack.configured(),
         "persistent": store.persistent(),

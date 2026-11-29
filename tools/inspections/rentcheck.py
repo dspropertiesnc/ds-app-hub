@@ -1,8 +1,12 @@
 """RentCheck REST API client (https://prod-public-api.getrentcheck.com).
 
-Auth: the App ID and App Secret from RentCheck > Settings > Integrations > RentCheck REST API, sent as
-the x-app-id / x-app-secret headers (RENTCHECK_APP_ID, RENTCHECK_APP_SECRET). RentCheck's spec also lists
-a bearer token; if the account needs one, set RENTCHECK_TOKEN and it's sent as Authorization: Bearer.
+Auth (per RentCheck's "Using AI coding assistants with the RentCheck API" help article):
+  - x-app-id / x-app-secret headers on every call: the App ID and Secret from RentCheck > Settings >
+    Integrations > RentCheck REST API (RENTCHECK_APP_ID, RENTCHECK_APP_SECRET).
+  - plus a bearer token for a RentCheck user: POST /v1/oAuth2/emailPasswordAuth {email, password} returns
+    {data: {access_token, refresh_token}}; refresh with POST /v1/oAuth2/refreshToken {refresh_token}.
+    The login is RENTCHECK_EMAIL / RENTCHECK_PASSWORD. Tokens live in memory only and refresh on expiry or 401.
+  - RENTCHECK_TOKEN (a fixed bearer token) is still honored if set.
 
 Endpoints used:
   GET /v3/inspections                       list, with filters[...] bracket params
@@ -12,55 +16,123 @@ Endpoints used:
 Response envelopes vary by endpoint, so parsing is tolerant; /inspections/api/rentcheck/probe shows the
 field names on the live account.
 """
-import os, json, time
+import os, json, time, base64, threading
 import urllib.request, urllib.parse, urllib.error
 
 BASE = os.getenv("RENTCHECK_BASE", "https://prod-public-api.getrentcheck.com").rstrip("/")
 APP_ID = os.getenv("RENTCHECK_APP_ID", "").strip()
 APP_SECRET = os.getenv("RENTCHECK_APP_SECRET", "").strip()
 TOKEN = os.getenv("RENTCHECK_TOKEN", "").strip()
+EMAIL = os.getenv("RENTCHECK_EMAIL", "").strip()
+PASSWORD = os.getenv("RENTCHECK_PASSWORD", "")
 APP_URL = os.getenv("RENTCHECK_APP_URL", "https://app.getrentcheck.com").rstrip("/")
+
+_tok = {"access": "", "refresh": "", "exp": 0}
+_tok_lock = threading.Lock()
 
 
 def configured():
-    return bool(APP_ID and APP_SECRET)
+    return bool(APP_ID and APP_SECRET and (TOKEN or (EMAIL and PASSWORD)))
 
 
-def _headers():
-    h = {"x-app-id": APP_ID, "x-app-secret": APP_SECRET, "Accept": "application/json"}
-    if TOKEN:
-        h["Authorization"] = "Bearer " + TOKEN
-    return h
+def missing():
+    """What's still needed to connect, in plain words ('' when connected)."""
+    need = [n for n, v in (("RENTCHECK_APP_ID", APP_ID), ("RENTCHECK_APP_SECRET", APP_SECRET)) if not v]
+    if not TOKEN and not (EMAIL and PASSWORD):
+        need += ["RENTCHECK_EMAIL", "RENTCHECK_PASSWORD"]
+    return ", ".join(need)
 
 
-def get(path, params=None, retries=2):
-    if not configured():
-        raise RuntimeError("RentCheck isn't connected (set RENTCHECK_APP_ID and RENTCHECK_APP_SECRET).")
+def _jwt_exp(token):
+    try:
+        part = token.split(".")[1]
+        part += "=" * (-len(part) % 4)
+        return int(json.loads(base64.urlsafe_b64decode(part)).get("exp") or 0)
+    except Exception:
+        return 0
+
+
+def _raw(method, path, body=None, params=None, bearer=None, timeout=45):
     url = BASE + path
     if params:
         url += "?" + urllib.parse.urlencode(params, doseq=True)
-    for attempt in range(retries + 1):
-        req = urllib.request.Request(url, headers=_headers())
-        try:
-            with urllib.request.urlopen(req, timeout=45) as r:
-                return json.loads(r.read().decode() or "null")
-        except urllib.error.HTTPError as e:
-            body = ""
+    h = {"x-app-id": APP_ID, "x-app-secret": APP_SECRET, "Accept": "application/json"}
+    if bearer:
+        h["Authorization"] = "Bearer " + bearer
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        h["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=h)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode() or "null")
+
+
+def _store_tokens(payload):
+    d = _data(payload) or {}
+    access = d.get("access_token") or d.get("accessToken") or ""
+    if not access:
+        raise RuntimeError("RentCheck sign-in didn't return a token.")
+    _tok.update(access=access, refresh=d.get("refresh_token") or d.get("refreshToken") or _tok["refresh"],
+                exp=_jwt_exp(access) or int(time.time()) + 1800)
+
+
+def _login():
+    try:
+        _store_tokens(_raw("POST", "/v1/oAuth2/emailPasswordAuth", {"email": EMAIL, "password": PASSWORD}))
+    except urllib.error.HTTPError as e:
+        raise RuntimeError("RentCheck sign-in failed (%s). Check RENTCHECK_EMAIL / RENTCHECK_PASSWORD." % e.code)
+
+
+def _bearer(force=False):
+    if TOKEN:
+        return TOKEN
+    with _tok_lock:
+        if not force and _tok["access"] and _tok["exp"] - time.time() > 120:
+            return _tok["access"]
+        if _tok["refresh"] and not force:
             try:
-                body = e.read().decode()[:300]
+                _store_tokens(_raw("POST", "/v1/oAuth2/refreshToken", {"refresh_token": _tok["refresh"]}))
+                return _tok["access"]
             except Exception:
                 pass
+        _login()
+        return _tok["access"]
+
+
+def request(method, path, body=None, params=None, retries=2):
+    if not configured():
+        raise RuntimeError("RentCheck isn't connected yet (missing %s)." % missing())
+    relogged = False
+    for attempt in range(retries + 1):
+        try:
+            return _raw(method, path, body, params, bearer=_bearer())
+        except urllib.error.HTTPError as e:
+            msg = ""
+            try:
+                msg = e.read().decode()[:300]
+            except Exception:
+                pass
+            if e.code == 401 and not relogged and not TOKEN:
+                relogged = True
+                _bearer(force=True)
+                continue
             if e.code == 429 and attempt < retries:
                 time.sleep(5 * (attempt + 1))
                 continue
             if e.code in (401, 403):
-                raise RuntimeError("RentCheck rejected the credentials (%s): %s" % (e.code, body))
-            raise RuntimeError("RentCheck error %s on %s: %s" % (e.code, path, body))
+                raise RuntimeError("RentCheck refused access (%s): %s" % (e.code, msg))
+            raise RuntimeError("RentCheck error %s on %s: %s" % (e.code, path, msg))
         except urllib.error.URLError as e:
             if attempt < retries:
                 time.sleep(3)
                 continue
             raise RuntimeError("Couldn't reach RentCheck: %s" % e.reason)
+    raise RuntimeError("RentCheck didn't answer after retries.")
+
+
+def get(path, params=None, retries=2):
+    return request("GET", path, params=params, retries=retries)
 
 
 def _data(payload):
