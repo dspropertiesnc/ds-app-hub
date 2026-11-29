@@ -490,13 +490,43 @@ class NewPropertyTests(unittest.TestCase):
         cur_apps = [{"id": "222", "type_id": 16, "brand": "", "model": "48C15320", "serial": "", "description": ""}]
         p = newprop.propose(self.EXTRACTED, self.CURRENT, cur_apps)
         acts = {f["field"]: f["action"] for f in p["fields"]}
-        self.assertEqual(acts, {"Filter 1 Size": "same", "Filter 1 Location": "same", "Filter 2 Size": "set",
-                                "Filter 2 Location": "replace", "Water Shutoff Location": "set"})
+        # filter 2 in the report (20x20 above the stairs) isn't the one in Rentvine's slot 2 (upstairs hall),
+        # so it goes into the empty slot 3 instead of overwriting slot 2
+        self.assertEqual(acts, {"Filter 1 Size": "same", "Filter 1 Location": "same", "Filter 3 Size": "set",
+                                "Filter 3 Location": "set", "Water Shutoff Location": "set"})
         apps = {a["type"]: a for a in p["appliances"]}
         self.assertEqual(apps["Refrigerator"]["action"], "create")
         self.assertEqual(apps["Central Air Conditioning"]["action"], "update")
         self.assertEqual(apps["Central Air Conditioning"]["fill"], {"brand": "Carrier", "serial": "1234X"})
         self.assertEqual(apps["Water Heater"]["description"], "Gas")
+
+    def test_filters_match_whatever_order_staff_used(self):
+        from tools.inspections import newprop
+        # 1 Patrick Henry Way: the report lists 20x20 above stairs, (unreachable) master ceiling, 14x24 upstairs
+        # hallway; staff put the known sizes first and added the 1" thickness.
+        extracted = {"filters": [{"size": "20x20", "location": "Above stairs"},
+                                 {"size": "", "location": "Ceiling in master bedroom"},
+                                 {"size": "14x24", "location": "Upstairs hallway across from bathroom"}],
+                     "water_shutoff": "Red lever behind water heater in garage", "appliances": []}
+        current = {"Filter 1 Size": ("1", "5", "20x20x1"), "Filter 1 Location": ("2", "5", "Stairwell"),
+                   "Filter 2 Size": ("3", "5", "14x24x1"), "Filter 2 Location": ("4", "5", "Upstairs hallway"),
+                   "Filter 3 Size": ("5", "5", ""), "Filter 3 Location": ("6", "5", "primary bedroom ceiling"),
+                   "Water Shutoff Location": ("7", "5", "Behind water heater in the garage (red lever)")}
+        p = newprop.propose(extracted, current, [])
+        self.assertEqual({f["field"]: f["action"] for f in p["fields"]},
+                         {"Filter 1 Size": "same", "Filter 1 Location": "same", "Filter 2 Size": "same",
+                          "Filter 2 Location": "same", "Filter 3 Location": "same", "Water Shutoff Location": "same"})
+
+    def test_filters_fill_empty_slots_known_sizes_first(self):
+        from tools.inspections import newprop
+        extracted = {"filters": [{"size": "", "location": "Attic"}, {"size": "16x25", "location": "Hall ceiling"}],
+                     "water_shutoff": "", "appliances": []}
+        blank = {n: (str(i), "5", "") for i, n in enumerate(newprop.FIELDS)}
+        p = newprop.propose(extracted, blank, [])
+        got = {f["field"]: f["proposed"] for f in p["fields"]}
+        self.assertEqual(got, {"Filter 1 Size": "16x25", "Filter 1 Location": "Hall ceiling",
+                               "Filter 2 Location": "Attic"})
+        self.assertFalse(newprop.similar_text("Upstairs hallway", "Downstairs hallway"))
 
     def test_apply_writes_selected_items(self):
         from tools.inspections import newprop
