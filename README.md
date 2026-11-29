@@ -309,5 +309,16 @@ it. Exceptions (e.g. 1401 Pebble Dr: lease starts 12/01, move-in 01/01, send 01/
 page or through the chat; they set the dates when the inspection is created, or are pushed onto an existing open
 move-in. RentCheck only accepts due-date changes before the inspection is completed.
 
+**New-property data.** When a D&S New Vacant or New Occupied Property Inspection is completed, the hourly run
+reads the report PDF from Rentvine (only the pages about filters, the water shutoff and appliances, photos
+shrunk) plus the typed RentCheck answers, and Claude (`INSPECTIONS_EXTRACT_MODEL`, else the chat model) pulls out
+the filter sizes and locations, the water shutoff location and each appliance's brand, model, serial and gas or
+electric, reading the data-plate photos. The result is lined up against the Rentvine unit's custom fields
+(`/custom-fields/values/6/{unitID}`: Filter 1-3 Size/Location, Water Shutoff Location) and appliance records
+(`/properties/{p}/units/{u}/appliances`; gas/electric goes in the description). Mode on the Inspections page:
+Review (default; staff check, edit and enter each one), Auto (fills blanks and adds missing appliances; overwrites
+still wait for review) or Off. It waits up to `NEWPROP_PDF_WAIT_HOURS` (48) for the PDF to sync, then uses the
+typed answers alone. The first run looks back 14 days.
+
 **Ask Claude.** A chat panel on both Inspections pages (`/inspections/api/chat`, the hub's `ANTHROPIC_API_KEY`,
 model `INSPECTIONS_CHAT_MODEL`). Same tools as the connector plus the move-in tools. Changes need a "yes" first.

@@ -25,6 +25,12 @@
   .tag{font-size:11px;border-radius:5px;padding:1px 6px;background:var(--sub);color:var(--accent-dark);font-weight:600}
   .chg{font-size:12px}
   .help{font-size:12px;color:var(--gray);margin-top:6px}
+  .np{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:10px}
+  .np h3{font-size:14px;margin:0 0 4px}
+  .np input[type=text]{padding:4px 6px;font-size:12px;width:100%;box-sizing:border-box}
+  .np td{padding:5px 4px}
+  .act{font-size:11px;font-weight:700;text-transform:uppercase;color:var(--accent-dark)}
+  .act.same{color:var(--gray);font-weight:500}.act.replace{color:#b85c00}
 {% endblock %}
 {% block content %}
 <h1>Inspections</h1>
@@ -88,6 +94,17 @@
 </div>
 
 <div class="card">
+  <h2>New-property data to Rentvine</h2>
+  <div class="help" style="margin:0 0 8px">When a <b>D&amp;S New Vacant</b> or <b>New Occupied Property Inspection</b> is completed, the hub reads the report (including the data-plate photos) for the HVAC filter sizes and locations, the water shutoff location and the appliances (brand, model, serial, gas or electric), and lines them up against the Rentvine unit. In <b>Review</b>, nothing is written until someone checks it here. In <b>Auto</b>, blank fields and missing appliances are filled right away; anything that would overwrite a value already in Rentvine still waits here.</div>
+  <div class="row">
+    <label class="sw">Mode <select id="newprop_mode"><option value="off">Off</option><option value="review">Review</option><option value="auto">Auto</option></select></label>
+    <button class="sec" id="npScan">Check for new reports</button>
+    <span class="help" id="npCount" style="margin:0"></span>
+  </div>
+  <div id="npList"></div>
+</div>
+
+<div class="card">
   <h2>Activity</h2>
   <table><thead><tr><th style="width:150px">When</th><th style="width:80px">What</th><th>Details</th></tr></thead>
   <tbody id="events"></tbody></table>
@@ -135,7 +152,7 @@ function showJob(j){
 async function pollJob(){
   const j = await api("job");
   showJob(j);
-  if(j.done){ clearInterval(polling); polling = null; load(); }
+  if(j.done){ clearInterval(polling); polling = null; load(); if(j.kind === "new property") loadNewprop(); }
 }
 
 function renderPlan(rows){
@@ -231,8 +248,47 @@ $("#mvAdd").onclick = async () => {
   catch(e){ alertBox(e.message); }
   loadMovein(); load();
 };
-window.acRefresh = () => { load(); loadMovein(); };
-load(); loadMovein();
+const NPST = {pending: "Needs review", waiting_pdf: "Waiting for the PDF", applied: "Entered in Rentvine", partial: "Partly entered", dismissed: "Dismissed", failed: "Couldn't read"};
+async function loadNewprop(){
+  try{
+    const d = await api("newprop");
+    $("#newprop_mode").value = d.mode;
+    $("#npCount").textContent = d.applied ? `${d.applied} report${d.applied==1?"":"s"} entered so far.` + (d.mode === "review" && d.applied >= 10 ? " If they've looked right, switch to Auto." : "") : "";
+    const rows = d.reviews || [];
+    $("#npList").innerHTML = rows.length ? rows.map(npCard).join("") : `<p class="muted">No new-property reports yet.</p>`;
+    document.querySelectorAll("[data-npapply]").forEach(b => b.onclick = () => npApply(b));
+    document.querySelectorAll("[data-npdismiss]").forEach(b => b.onclick = async () => { await api("newprop/dismiss", {inspection_id: b.dataset.npdismiss}); loadNewprop(); load(); });
+    document.querySelectorAll("[data-npreread]").forEach(b => b.onclick = () => start("newprop/reread", {inspection_id: b.dataset.npreread}));
+  }catch(e){ $("#npList").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+function npCard(r){
+  const p = r.proposal, open = r.status === "pending" || r.status === "partial";
+  let h = `<div class="np" data-np="${esc(r.inspection_id)}"><h3>${esc(r.address)} <span class="tag">${esc(NPST[r.status] || r.status)}</span></h3><div class="help" style="margin:0">${esc(r.template)}, completed ${esc(r.completed)}${r.url ? ` · <a href="${esc(r.url)}" target="_blank">RentCheck</a>` : ""}${r.detail ? " · " + esc(r.detail) : ""}</div>`;
+  if(p){
+    if(p.notes) h += `<p class="help"><b>Check:</b> ${esc(p.notes)}</p>`;
+    h += `<table style="margin-top:6px"><thead><tr><th style="width:24px"></th><th>Unit field</th><th>In Rentvine now</th><th>From the report</th><th style="width:70px"></th></tr></thead><tbody>` +
+      (p.fields.length ? p.fields.map(f => `<tr><td>${f.action !== "same" && open ? `<input type="checkbox" data-f="${esc(f.field)}" ${f.action === "set" ? "checked" : ""}>` : ""}</td><td>${esc(f.field)}</td><td>${esc(f.current) || '<span class="muted">blank</span>'}</td><td>${open && f.action !== "same" ? `<input type="text" data-fv="${esc(f.field)}" value="${esc(f.proposed)}">` : esc(f.proposed)}</td><td class="act ${f.action}">${f.action === "set" ? "fill" : f.action}</td></tr>`).join("") : `<tr><td></td><td colspan=4 class="muted">No filter or water shutoff answers found.</td></tr>`) + `</tbody></table>`;
+    h += `<table style="margin-top:8px"><thead><tr><th style="width:24px"></th><th>Appliance</th><th>Brand</th><th>Model</th><th>Serial</th><th>Gas/electric</th><th style="width:70px"></th></tr></thead><tbody>` +
+      (p.appliances.length ? p.appliances.map((a,i) => { const ed = open && a.action !== "same"; const cell = (k) => ed ? `<input type="text" data-a="${i}" data-k="${k}" value="${esc(a[k])}">` : esc(a[k]); const cur = a.current ? `<div class="help">In Rentvine: ${esc([a.current.brand, a.current.model, a.current.serial, a.current.description].filter(Boolean).join(" / ") || "blank")}${a.differs ? ` <span class="err">(differs: ${esc(a.differs.join(", "))})</span>` : ""}</div>` : ""; return `<tr><td>${ed ? `<input type="checkbox" data-ai="${i}" ${a.confidence === "low" ? "" : "checked"}>` : ""}</td><td>${esc(a.type)}${cur}<div class="help">${esc(a.evidence)}${a.confidence ? " · " + esc(a.confidence) + " confidence" : ""}</div></td><td>${cell("brand")}</td><td>${cell("model")}</td><td>${cell("serial")}</td><td>${cell("description")}</td><td class="act ${a.action}">${a.action === "create" ? "add" : a.action}</td></tr>`; }).join("") : `<tr><td></td><td colspan=6 class="muted">No appliances found.</td></tr>`) + `</tbody></table>`;
+  }
+  if(r.applied) h += `<p class="help">${r.applied.written && r.applied.written.length ? "Written: " + esc(r.applied.written.join("; ")) : ""}${r.applied.errors && r.applied.errors.length ? ` <span class="err">Errors: ${esc(r.applied.errors.join("; "))}</span>` : ""}</p>`;
+  h += `<div class="row" style="margin-top:8px">` + (open && p ? `<button data-npapply="${esc(r.inspection_id)}">Enter checked items in Rentvine</button><button class="sec" data-npdismiss="${esc(r.inspection_id)}">Dismiss</button>` : "") + `<button class="sec" data-npreread="${esc(r.inspection_id)}">Read the report again</button></div></div>`;
+  return h;
+}
+async function npApply(b){
+  if(b.dataset.armed !== "1"){ b.dataset.armed = "1"; b.textContent = "Click again to write to Rentvine"; return; }
+  const box = b.closest("[data-np]"), id = b.dataset.npapply;
+  const fields = [...box.querySelectorAll("[data-f]")].filter(c => c.checked).map(c => ({field: c.dataset.f, proposed: box.querySelector(`[data-fv="${CSS.escape(c.dataset.f)}"]`).value.trim()}));
+  const appliances = [...box.querySelectorAll("[data-ai]")].filter(c => c.checked).map(c => { const i = +c.dataset.ai, o = {index: i}; box.querySelectorAll(`[data-a="${i}"]`).forEach(inp => o[inp.dataset.k] = inp.value.trim()); return o; });
+  b.disabled = true; b.textContent = "Writing…";
+  try{ const r = await api("newprop/apply", {inspection_id: id, fields, appliances}); if(r.errors && r.errors.length) alertBox(r.errors.join("; ")); }
+  catch(e){ alertBox(e.message); }
+  loadNewprop(); load();
+}
+$("#newprop_mode").onchange = async e => { try{ await api("settings", {newprop_mode: e.target.value}); }catch(err){ alertBox(err.message); } loadNewprop(); load(); };
+$("#npScan").onclick = () => start("newprop/scan", {});
+window.acRefresh = () => { load(); loadMovein(); loadNewprop(); };
+load(); loadMovein(); loadNewprop();
 </script>
 {% include "_chat.html" %}
 {% endblock %}

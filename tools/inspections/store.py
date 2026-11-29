@@ -27,6 +27,7 @@ DEFAULTS = {
     "alerts_since": "",         # only alert on inspections completed on/after this date (set at first run)
     "share_path": "",           # Rentvine endpoint confirmed for changing an attachment's sharing
     "movein_mode": "preview",   # off | preview | live: the hub creating move-in inspections in RentCheck
+    "newprop_mode": "review",   # off | review | auto: new-property data (filters, shutoff, appliances) to Rentvine
 }
 
 
@@ -61,6 +62,9 @@ def init():
         c.execute("""CREATE TABLE IF NOT EXISTS movein_created (
             lease_id TEXT PRIMARY KEY, ts TEXT, address TEXT, unit_id TEXT, rc_property_id TEXT,
             inspection_id TEXT, invite_date TEXT, due_date TEXT, sent_to TEXT, status TEXT, detail TEXT)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS newprop (
+            inspection_id TEXT PRIMARY KEY, ts TEXT, address TEXT, template TEXT, completed TEXT, unit_id TEXT,
+            property_id TEXT, url TEXT, status TEXT, proposal TEXT, applied TEXT, detail TEXT, updated TEXT)""")
         c.execute("""CREATE TABLE IF NOT EXISTS notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, lease_id TEXT, address TEXT, kind TEXT,
             text TEXT, author TEXT)""")
@@ -248,3 +252,54 @@ def movein_created_for(lease_id):
 def movein_created(limit=30):
     with _conn() as c:
         return [dict(r) for r in c.execute("SELECT * FROM movein_created ORDER BY ts DESC LIMIT ?", (int(limit),))]
+
+
+# ---------- new-property data proposals (one per RentCheck inspection) ----------
+def _newprop_row(r):
+    d = dict(r)
+    for k in ("proposal", "applied"):
+        try:
+            d[k] = json.loads(d[k]) if d.get(k) else None
+        except ValueError:
+            d[k] = None
+    return d
+
+
+def save_newprop(d):
+    with _lock, _conn() as c:
+        c.execute("""INSERT INTO newprop(inspection_id,ts,address,template,completed,unit_id,property_id,url,status,
+                     proposal,applied,detail,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+                     ON CONFLICT(inspection_id) DO UPDATE SET address=excluded.address, template=excluded.template,
+                     completed=excluded.completed, unit_id=excluded.unit_id, property_id=excluded.property_id,
+                     url=excluded.url, status=excluded.status, proposal=excluded.proposal, detail=excluded.detail,
+                     updated=excluded.updated""",
+                  (str(d["inspection_id"]), _now(), d.get("address") or "", d.get("template") or "",
+                   d.get("completed") or "", str(d.get("unit_id") or ""), str(d.get("property_id") or ""),
+                   d.get("url") or "", d.get("status") or "pending",
+                   json.dumps(d["proposal"]) if d.get("proposal") is not None else None, None,
+                   d.get("detail") or "", _now()))
+
+
+def update_newprop(inspection_id, status=None, applied=None, proposal=None):
+    sets, args = ["updated=?"], [_now()]
+    if status:
+        sets.append("status=?"); args.append(status)
+    if applied is not None:
+        sets.append("applied=?"); args.append(json.dumps(applied))
+    if proposal is not None:
+        sets.append("proposal=?"); args.append(json.dumps(proposal))
+    args.append(str(inspection_id))
+    with _lock, _conn() as c:
+        c.execute("UPDATE newprop SET %s WHERE inspection_id=?" % ", ".join(sets), args)
+
+
+def newprop_for(inspection_id):
+    with _conn() as c:
+        r = c.execute("SELECT * FROM newprop WHERE inspection_id=?", (str(inspection_id),)).fetchone()
+    return _newprop_row(r) if r else None
+
+
+def newprops(limit=30):
+    with _conn() as c:
+        return [_newprop_row(r) for r in c.execute("SELECT * FROM newprop ORDER BY completed DESC, ts DESC LIMIT ?",
+                                                   (int(limit),))]

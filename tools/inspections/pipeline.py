@@ -187,9 +187,10 @@ def run_once(trigger="manual", full_sharing=False):
     started = time.time()
     try:
         out = {"trigger": trigger}
-        from . import movein
+        from . import movein, newprop
         for name, fn in (("alerts", run_alerts), ("sharing", lambda: run_sharing(full=full_sharing)),
-                         ("movein", movein.run), ("movein_exceptions", movein.apply_overrides)):
+                         ("movein", movein.run), ("movein_exceptions", movein.apply_overrides),
+                         ("newprop", newprop.run)):
             try:
                 out[name] = fn()
             except Exception as e:
