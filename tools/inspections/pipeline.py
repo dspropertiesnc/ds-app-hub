@@ -326,6 +326,14 @@ def start_scheduler():
                 except Exception:
                     pass
             try:
+                from . import appts
+                appts.send_reminders()
+            except Exception as e:
+                try:
+                    store.log("appointments", "Reminder check failed: %s" % e, ok=False)
+                except Exception:
+                    pass
+            try:
                 if store.get("autorun") == "1":
                     last = store.get("last_run") or ""
                     due = True

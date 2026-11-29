@@ -5,13 +5,15 @@
   2. Report sharing: RentCheck's synced PDFs get shared in Rentvine by the D&S rule (see rules.py), with
      Rentvine's notification emails off.
   3. MCP endpoint (/inspections/mcp/<token>) so Claude can read inspections and run the same actions.
-  (Next: new-property data -> Rentvine unit custom fields and appliances, with a review screen.)
+  4. New-property data (newprop.py), move-in inspections (movein.py), the inspection schedule (schedule.py)
+     and inspection appointments with Google Calendar, texts and reminders (appts.py, gcal.py).
 
 Everything runs from the dashboard first. The hourly run and live sharing are switches on the dashboard,
 off/preview until each piece is confirmed on the live accounts.
 """
+import datetime
 from flask import Blueprint, request, jsonify, render_template, Response
-from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact, movein, assistant, newprop
+from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact, movein, assistant, newprop, appts, gcal
 
 bp = Blueprint("inspections", __name__, url_prefix="/inspections", template_folder="templates")
 
@@ -25,6 +27,12 @@ SCHEDULE_META = {"name": "Inspection Schedule",
                          "occupants per lease, with text and email buttons.",
                  "url": "/inspections/schedule", "group": "Maintenance & Turns", "icon": "\U0001F4C5",
                  "ready": True}
+
+APPOINTMENTS_META = {"name": "Inspection Appointments",
+                     "desc": "Book inspection times with tenants: Google Calendar invites for the inspector and "
+                             "tenants, texts, day-before reminders, reschedule, cancel and key entry.",
+                     "url": "/inspections/appointments", "group": "Maintenance & Turns", "icon": "\U0001F5D3",
+                     "ready": True}
 
 store.init()
 pipeline.start_scheduler()
@@ -276,6 +284,124 @@ def api_newprop_dismiss():
     return jsonify({"ok": True})
 
 
+# ---------- appointments ----------
+def _who():
+    return (request.get_json(silent=True) or {}).get("author") or "staff"
+
+
+@bp.route("/appointments")
+def appointments_page():
+    return render_template("appointments.html")
+
+
+@bp.route("/api/appointments")
+def api_appointments():
+    frm = request.args.get("from") or (appts.now().date() - datetime.timedelta(days=1)).isoformat()
+    to = request.args.get("to") or (appts.now().date() + datetime.timedelta(days=60)).isoformat()
+    rows = store.appointments(start_from=frm + "T00:00:00", start_to=to + "T23:59:59")
+    for r in rows:
+        r["link"] = appts.link(r)
+        r.pop("token", None)
+    return jsonify({"appointments": rows, "staff": store.staff(), "kinds": appts.KINDS,
+                    "default_minutes": appts.DEFAULT_MINUTES, "key_notice_hours": appts.KEY_NOTICE_HOURS,
+                    "calendar": {"connected": gcal.configured(), "problem": gcal.problem(), "user": gcal.user(),
+                                 "calendar_id": store.get("gcal_calendar_id")},
+                    "can_text": contact.quo_configured(), "now": appts.now().isoformat()})
+
+
+@bp.route("/api/appointments/lease/<lease_id>")
+def api_appointment_lease(lease_id):
+    try:
+        f = appts.lease_facts(lease_id)
+    except Exception as e:
+        return _err(e)
+    return jsonify({"address": f["address"], "tenants": f["tenants"], "pets": f["pets"],
+                    "key_entry_blockers": appts.key_entry_blockers(f),
+                    "open": [a for a in store.appointments(lease_id=lease_id, statuses=list(appts.OPEN))]})
+
+
+@bp.route("/api/appointments/book", methods=["POST"])
+def api_appointment_book():
+    d = request.get_json(silent=True) or {}
+    try:
+        a = appts.book(d.get("lease_id"), d.get("date"), d.get("time"), d.get("staff_id"), d.get("kind") or
+                       "Biannual walkthrough", d.get("minutes"), d.get("end_time"), bool(d.get("key_entry")),
+                       d.get("notes") or "", d.get("notify", True) is not False, bool(d.get("force")), _who())
+        a.pop("token", None)
+        return jsonify(a)
+    except Exception as e:
+        return _err(e)
+
+
+@bp.route("/api/appointments/<int:appt_id>/reschedule", methods=["POST"])
+def api_appointment_reschedule(appt_id):
+    d = request.get_json(silent=True) or {}
+    try:
+        a = appts.reschedule(appt_id, d.get("date"), d.get("time"), d.get("staff_id"), d.get("minutes"),
+                             d.get("end_time"), d.get("key_entry"), d.get("notify", True) is not False,
+                             bool(d.get("force")), _who())
+        a.pop("token", None)
+        return jsonify(a)
+    except Exception as e:
+        return _err(e)
+
+
+@bp.route("/api/appointments/<int:appt_id>/cancel", methods=["POST"])
+def api_appointment_cancel(appt_id):
+    d = request.get_json(silent=True) or {}
+    try:
+        a = appts.cancel(appt_id, d.get("reason") or "", d.get("notify", True) is not False, _who())
+        a.pop("token", None)
+        return jsonify(a)
+    except Exception as e:
+        return _err(e)
+
+
+@bp.route("/api/appointments/<int:appt_id>/status", methods=["POST"])
+def api_appointment_status(appt_id):
+    d = request.get_json(silent=True) or {}
+    try:
+        a = appts.set_status(appt_id, d.get("status"), _who())
+        a.pop("token", None)
+        return jsonify(a)
+    except Exception as e:
+        return _err(e)
+
+
+@bp.route("/api/staff", methods=["POST"])
+def api_staff():
+    d = request.get_json(silent=True) or {}
+    rows = store.save_staff(d.get("staff") or [])
+    store.log("appointments", "Updated the inspector list (%s)" % ", ".join(r["name"] for r in rows))
+    return jsonify({"staff": rows})
+
+
+@bp.route("/api/calendar/check", methods=["POST"])
+def api_calendar_check():
+    try:
+        return jsonify(gcal.check())
+    except Exception as e:
+        return _err(e)
+
+
+# public: the link in the tenant's texts (no hub sign-in; the token is the key)
+@bp.route("/visit/<token>", methods=["GET", "POST"])
+def visit(token):
+    if request.method == "POST":
+        d = request.get_json(silent=True) or request.form
+        try:
+            appts.tenant_request(token, d.get("what"), d.get("message") or "")
+            return jsonify({"ok": True})
+        except Exception as e:
+            return _err(e)
+    a = store.appointment(token=token)
+    if not a:
+        return render_template("visit.html", appt=None), 404
+    start, end = appts._dt(a["start"]), appts._dt(a["end"])
+    return render_template("visit.html", appt=a, day=appts.fmt_day(start), at=appts.fmt_time(start),
+                           until=appts.fmt_time(end), past=start < appts.now())
+
+
 # ---------- Ask Claude ----------
 @bp.route("/api/chat", methods=["POST"])
 def api_chat():
@@ -307,6 +433,10 @@ def api_schedule():
     data["can_email"] = contact.email_configured()
     data["note_kinds"] = store.NOTE_KINDS
     data["job"] = pipeline.job_status()
+    try:
+        data["appointments"] = appts.upcoming_by_lease()
+    except Exception:
+        data["appointments"] = {}
     return jsonify(data)
 
 

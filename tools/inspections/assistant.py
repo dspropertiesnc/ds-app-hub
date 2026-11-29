@@ -29,6 +29,40 @@ EXTRA_TOOLS = [
      "description": "Cancel a pending move-in exception by its id. Requires confirm=true.",
      "inputSchema": {"type": "object", "required": ["id", "confirm"], "properties": {
          "id": {"type": "integer"}, "confirm": {"type": "boolean"}}}},
+    {"name": "list_appointments",
+     "description": "Inspection appointments booked with tenants (date, time, inspector, tenants, key entry, "
+                    "status, tenant requests). Optional from/to dates YYYY-MM-DD; default: yesterday to 60 days out.",
+     "inputSchema": {"type": "object", "properties": {"from": {"type": "string"}, "to": {"type": "string"},
+                                                      "address": {"type": "string"}}}},
+    {"name": "book_inspection",
+     "description": "Book an inspection time agreed with the tenant: Google Calendar invite to the inspector and "
+                    "tenants, and a text to the tenants. lease_id comes from inspection_schedule. staff_id from "
+                    "list_appointments' staff list (e.g. 'brooks'). key_entry only for leases with no pets, with a "
+                    "window end time. Requires confirm=true after the user agrees.",
+     "inputSchema": {"type": "object", "required": ["lease_id", "date", "time", "staff_id", "confirm"],
+                     "properties": {"lease_id": {"type": "string"}, "date": {"type": "string"},
+                                    "time": {"type": "string", "description": "HH:MM, 24-hour, Greensboro time"},
+                                    "staff_id": {"type": "string"},
+                                    "kind": {"type": "string", "enum": ["Biannual walkthrough", "Move-out",
+                                                                       "New property", "Other"]},
+                                    "minutes": {"type": "integer"}, "key_entry": {"type": "boolean"},
+                                    "end_time": {"type": "string"}, "notes": {"type": "string"},
+                                    "notify": {"type": "boolean", "description": "Text the tenants (default true)"},
+                                    "confirm": {"type": "boolean"}}}},
+    {"name": "reschedule_inspection",
+     "description": "Move a booked inspection (updates the calendar invite and texts the tenants). "
+                    "Requires confirm=true.",
+     "inputSchema": {"type": "object", "required": ["appointment_id", "date", "time", "confirm"],
+                     "properties": {"appointment_id": {"type": "integer"}, "date": {"type": "string"},
+                                    "time": {"type": "string"}, "staff_id": {"type": "string"},
+                                    "minutes": {"type": "integer"}, "end_time": {"type": "string"},
+                                    "notify": {"type": "boolean"}, "confirm": {"type": "boolean"}}}},
+    {"name": "cancel_inspection",
+     "description": "Cancel a booked inspection (cancels the calendar event, texts the tenants unless "
+                    "notify=false). Requires confirm=true.",
+     "inputSchema": {"type": "object", "required": ["appointment_id", "confirm"],
+                     "properties": {"appointment_id": {"type": "integer"}, "reason": {"type": "string"},
+                                    "notify": {"type": "boolean"}, "confirm": {"type": "boolean"}}}},
     {"name": "new_property_reviews",
      "description": "New-property inspections (D&S New Vacant / New Occupied) and the filter, water shutoff and "
                     "appliance data read from them for Rentvine: what's waiting for review and what was entered.",
@@ -63,6 +97,32 @@ def _call(name, args, author):
         store.update_movein_override(args["id"], "cancelled", detail="Cancelled from the chat")
         store.log("movein", "Cancelled move-in exception %s" % args["id"])
         return {"ok": True}
+    if name == "list_appointments":
+        import datetime as _d
+        from . import appts as _a
+        frm = args.get("from") or (_a.now().date() - _d.timedelta(days=1)).isoformat()
+        to = args.get("to") or (_a.now().date() + _d.timedelta(days=60)).isoformat()
+        rows = store.appointments(start_from=frm + "T00:00:00", start_to=to + "T23:59:59")
+        if args.get("address"):
+            rows = [r for r in rows if args["address"].lower() in r["address"].lower()]
+        return {"staff": store.staff(), "appointments": [
+            {k: r.get(k) for k in ("id", "address", "kind", "start", "end", "staff_id", "tenants", "key_entry",
+                                   "status", "tenant_request", "notes", "calendar_error")} for r in rows]}
+    if name in ("book_inspection", "reschedule_inspection", "cancel_inspection"):
+        if not args.get("confirm"):
+            raise ValueError("Ask the user to confirm first, then call again with confirm=true.")
+        from . import appts as _a
+        who = author or "Claude chat"
+        if name == "book_inspection":
+            r = _a.book(args["lease_id"], args["date"], args["time"], args["staff_id"],
+                        args.get("kind") or "Biannual walkthrough", args.get("minutes"), args.get("end_time"),
+                        bool(args.get("key_entry")), args.get("notes") or "", args.get("notify", True), False, who)
+        elif name == "reschedule_inspection":
+            r = _a.reschedule(args["appointment_id"], args["date"], args["time"], args.get("staff_id"),
+                              args.get("minutes"), args.get("end_time"), None, args.get("notify", True), False, who)
+        else:
+            r = _a.cancel(args["appointment_id"], args.get("reason") or "", args.get("notify", True), who)
+        return {k: r.get(k) for k in ("id", "address", "start", "end", "status", "result")}
     if name == "new_property_reviews":
         from . import newprop
         return {"mode": newprop.mode(), "reviews": [
@@ -101,6 +161,7 @@ def _system():
         "Rules:\n"
         "- Use the tools to look things up; don't guess addresses, dates or names.\n"
         "- Before any change (set_move_in_due_date, cancel_move_in_exception, create_move_in_inspections, "
+        "book_inspection, reschedule_inspection, cancel_inspection, "
         "fix_sharing, run_now), say exactly "
         "what you'll do in one or two lines and wait for the user to say yes; then call the tool with confirm=true.\n"
         "- Turn relative dates into YYYY-MM-DD using today's date; if a year is ambiguous, pick the next upcoming one.\n"

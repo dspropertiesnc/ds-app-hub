@@ -1,8 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Inspection Schedule — Doss &amp; Spaulding{% endblock %}
-{% block nav %}<a href="/inspections/">Inspections</a> · <a href="/">All tools</a>{% endblock %}
+{% block nav %}<a href="/inspections/appointments">Appointments</a> · <a href="/inspections/">Inspections</a> · <a href="/">All tools</a>{% endblock %}
 {% block style %}
   main{max-width:1180px}
+  .tag.appt{background:#e8f1e8;color:#1b5e20;text-decoration:none;margin-right:4px}
+  a.btn{display:inline-block;text-decoration:none;background:var(--accent);color:#fff;border-radius:7px;padding:7px 12px;font-weight:600;font-size:13px}
   h1{font-size:22px;margin:4px 0 2px}
   .sub{color:var(--gray);font-size:13px;margin:0 0 14px}
   .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
@@ -137,7 +139,9 @@ function render(){
   $("#rows").innerHTML = rows.map(r => {
     const dd = daysFrom(r.due);
     const dueTxt = r.never ? `<b>Schedule now</b>` : r.due ? `${fd(r.due)} <span class="muted">(${dd < 0 ? (-dd) + " days late" : dd === 0 ? "today" : "in " + dd + " days"})</span>` : `<span class="muted">${esc(r.reason)}</span>`;
-    const tags = (r.lease_status === "pending" ? `<span class="tag">Starts ${fd(r.start)}</span>` : "") + (r.month_to_month ? `<span class="tag">Month-to-month</span>` : "") + (r.annual ? `<span class="tag">Yearly</span>` : "") + (r.notes.some(n => n.kind === "unauthorized_pet") ? `<span class="tag" style="background:#fde8e8;color:#b71c1c">Unauthorized pet noted</span>` : "");
+    const ap = (DATA.appointments || {})[r.lease_id];
+    const apTag = ap ? `<a class="tag appt" href="/inspections/appointments?appt=${ap.id}" onclick="event.stopPropagation()">${ap.key_entry ? "Key entry " : "Booked "}${new Date(ap.start).toLocaleString([], {weekday:"short", month:"numeric", day:"numeric", hour:"numeric", minute:"2-digit"})}${ap.status !== "scheduled" ? " · tenant asked to change" : ""}</a>` : "";
+    const tags = apTag + (r.lease_status === "pending" ? `<span class="tag">Starts ${fd(r.start)}</span>` : "") + (r.month_to_month ? `<span class="tag">Month-to-month</span>` : "") + (r.annual ? `<span class="tag">Yearly</span>` : "") + (r.notes.some(n => n.kind === "unauthorized_pet") ? `<span class="tag" style="background:#fde8e8;color:#b71c1c">Unauthorized pet noted</span>` : "");
     const main = `<tr class="row ${openId===r.lease_id?"open":""}" data-id="${r.lease_id}">
       <td class="pick">${r.lat ? `<input type="checkbox" class="pk" data-id="${r.lease_id}" ${PICK.has(r.lease_id)?"checked":""}>` : `<span class="muted" title="No map location in Rentvine">–</span>`}</td>
       <td><span class="st ${r.status}">${LABEL[r.status]||r.status}</span></td>
@@ -173,7 +177,8 @@ function detail(r){
   return `<tr class="detail"><td colspan="8"><div class="grid">
     <div class="box"><h3>Tenants</h3>${tenants}<h3 style="margin-top:12px">Occupants</h3>${occ}</div>
     <div class="box"><h3>Pets / animals</h3>${pets}<h3 style="margin-top:12px">Lease</h3>${lease}</div>
-    <div class="box"><h3>Inspections</h3>${insp}<p class="muted">Next: ${r.due ? fd(r.due) : "—"} (${esc(r.reason)})</p></div>
+    <div class="box"><h3>Inspections</h3>${insp}<p class="muted">Next: ${r.due ? fd(r.due) : "—"} (${esc(r.reason)})</p>
+      <div class="bar" style="margin:8px 0 0"><a class="btn" href="/inspections/appointments?lease=${encodeURIComponent(r.lease_id)}">${(DATA.appointments||{})[r.lease_id] ? "See the appointment" : "Book the inspection"}</a></div></div>
     <div class="box compose"><h3>Contact ${people.length > 1 ? "all tenants (one group thread)" : "tenant"}</h3>
       <input type="text" id="subj" value="Routine walkthrough at ${esc(r.address)}">
       <textarea id="body">${esc(msg)}</textarea>

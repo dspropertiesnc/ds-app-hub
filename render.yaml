@@ -69,3 +69,11 @@ services:
         sync: false          # long random string; the Claude connector URL is /inspections/mcp/<this>
       - key: INSPECTIONS_DB
         value: /var/data/inspections.db           # inspections activity log, alerts sent, sharing changes
+      # Inspection appointments: Google Calendar through a service account with domain-wide delegation
+      # (scope https://www.googleapis.com/auth/calendar). Paste the JSON key in the Render dashboard.
+      - key: GOOGLE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: GOOGLE_CALENDAR_USER
+        value: info@dspropertiesnc.com             # the Workspace user whose calendar holds the appointments
+      - key: HUB_PUBLIC_URL
+        value: https://ds-tools.onrender.com       # base of the tenant links in appointment texts

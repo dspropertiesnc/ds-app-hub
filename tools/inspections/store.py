@@ -65,6 +65,14 @@ def init():
         c.execute("""CREATE TABLE IF NOT EXISTS newprop (
             inspection_id TEXT PRIMARY KEY, ts TEXT, address TEXT, template TEXT, completed TEXT, unit_id TEXT,
             property_id TEXT, url TEXT, status TEXT, proposal TEXT, applied TEXT, detail TEXT, updated TEXT)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS appointments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, created TEXT, updated TEXT, lease_id TEXT, unit_id TEXT,
+            address TEXT, kind TEXT, start TEXT, "end" TEXT, staff_id TEXT, tenants TEXT, key_entry INTEGER,
+            status TEXT, notes TEXT, gcal_event_id TEXT, gcal_link TEXT, calendar_error TEXT, token TEXT,
+            reminder_sent TEXT, reminder_tries INTEGER DEFAULT 0, created_by TEXT, history TEXT,
+            tenant_request TEXT)""")
+        c.execute("CREATE INDEX IF NOT EXISTS appointments_start ON appointments(start)")
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS appointments_token ON appointments(token)")
         c.execute("""CREATE TABLE IF NOT EXISTS notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, lease_id TEXT, address TEXT, kind TEXT,
             text TEXT, author TEXT)""")
@@ -303,3 +311,96 @@ def newprops(limit=30):
     with _conn() as c:
         return [_newprop_row(r) for r in c.execute("SELECT * FROM newprop ORDER BY completed DESC, ts DESC LIMIT ?",
                                                    (int(limit),))]
+
+
+# ---------- appointments (inspection visits booked with tenants) ----------
+_APPT_JSON = ("tenants", "history", "tenant_request")
+
+
+def _appt(r):
+    d = dict(r)
+    for k in _APPT_JSON:
+        try:
+            d[k] = json.loads(d[k]) if d.get(k) else ([] if k != "tenant_request" else None)
+        except ValueError:
+            d[k] = [] if k != "tenant_request" else None
+    d["key_entry"] = bool(d.get("key_entry"))
+    return d
+
+
+def add_appointment(d):
+    with _lock, _conn() as c:
+        cur = c.execute("""INSERT INTO appointments(created,updated,lease_id,unit_id,address,kind,start,"end",
+                           staff_id,tenants,key_entry,status,notes,token,created_by,history)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (_now(), _now(), str(d.get("lease_id") or ""), str(d.get("unit_id") or ""), d["address"],
+                         d.get("kind") or "", d["start"], d["end"], d.get("staff_id") or "",
+                         json.dumps(d.get("tenants") or []), 1 if d.get("key_entry") else 0,
+                         d.get("status") or "scheduled", d.get("notes") or "", d["token"], d.get("created_by") or "",
+                         json.dumps(d.get("history") or [])))
+        return cur.lastrowid
+
+
+def update_appointment(appt_id, **fields):
+    if not fields:
+        return
+    sets, args = ["updated=?"], [_now()]
+    for k, v in fields.items():
+        col = '"end"' if k == "end" else k
+        if k in _APPT_JSON:
+            v = json.dumps(v)
+        if k == "key_entry":
+            v = 1 if v else 0
+        sets.append("%s=?" % col)
+        args.append(v)
+    args.append(int(appt_id))
+    with _lock, _conn() as c:
+        c.execute("UPDATE appointments SET %s WHERE id=?" % ", ".join(sets), args)
+
+
+def appointment(appt_id=None, token=None):
+    with _conn() as c:
+        if token is not None:
+            r = c.execute("SELECT * FROM appointments WHERE token=?", (str(token),)).fetchone()
+        else:
+            r = c.execute("SELECT * FROM appointments WHERE id=?", (int(appt_id),)).fetchone()
+    return _appt(r) if r else None
+
+
+def appointments(start_from=None, start_to=None, lease_id=None, statuses=None, limit=500):
+    q, args = "SELECT * FROM appointments WHERE 1=1", []
+    if start_from:
+        q += " AND start >= ?"; args.append(start_from)
+    if start_to:
+        q += " AND start < ?"; args.append(start_to)
+    if lease_id:
+        q += " AND lease_id = ?"; args.append(str(lease_id))
+    if statuses:
+        q += " AND status IN (%s)" % ",".join("?" * len(statuses)); args.extend(statuses)
+    q += " ORDER BY start LIMIT ?"; args.append(int(limit))
+    with _conn() as c:
+        return [_appt(r) for r in c.execute(q, args)]
+
+
+DEFAULT_STAFF = [{"id": "brooks", "name": "Brooks", "role": "Inspector", "email": "", "phone": ""}]
+
+
+def staff():
+    try:
+        rows = json.loads(get("staff") or "null")
+    except ValueError:
+        rows = None
+    return rows if isinstance(rows, list) and rows else list(DEFAULT_STAFF)
+
+
+def save_staff(rows):
+    clean = []
+    for r in rows or []:
+        name = (r.get("name") or "").strip()
+        if not name:
+            continue
+        sid = (r.get("id") or "").strip() or "".join(ch for ch in name.lower() if ch.isalnum())[:20]
+        clean.append({"id": sid, "name": name[:60], "role": (r.get("role") or "").strip()[:40],
+                      "email": (r.get("email") or "").strip()[:120], "phone": (r.get("phone") or "").strip()[:30]})
+    set("staff", json.dumps(clean))
+    return clean

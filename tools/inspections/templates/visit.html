@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Your home inspection · Doss &amp; Spaulding Properties</title>
+<style>
+  :root{--accent:#a78147;--accent-dark:#8f6c3c;--line:#e6e0d6;--gray:#5f5f5f}
+  *{box-sizing:border-box}
+  body{font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;margin:0;background:#f7f5f1;color:#1a1a1a}
+  header{background:#111;padding:14px 18px;display:flex;align-items:center;gap:10px}
+  header img{height:34px;background:#fff;border-radius:6px;padding:3px 6px}
+  main{max-width:520px;margin:0 auto;padding:20px 16px 40px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px}
+  h1{font-size:20px;margin:0 0 4px}
+  .when{font-size:22px;font-weight:700;margin:14px 0 2px}
+  .muted{color:var(--gray);font-size:14px}
+  .key{background:#fff7e6;border:1px solid #f0d9a8;border-radius:8px;padding:10px 12px;margin-top:12px;font-size:14px}
+  .btns{display:flex;flex-direction:column;gap:10px;margin-top:18px}
+  button{font-size:16px;font-weight:600;border-radius:9px;padding:13px;border:1px solid var(--accent);cursor:pointer}
+  button.main{background:var(--accent);color:#fff;border-color:var(--accent)}
+  button.alt{background:#fff;color:var(--accent-dark)}
+  textarea{width:100%;min-height:90px;font-size:15px;border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:8px;font-family:inherit}
+  .done{background:#eef6ee;border:1px solid #cfe5cf;border-radius:8px;padding:12px;margin-top:16px;font-size:15px}
+  .err{color:#b71c1c;font-size:14px;margin-top:8px}
+  footer{font-size:13px;color:var(--gray);margin-top:16px;text-align:center}
+</style>
+</head>
+<body>
+<header><img src="/static/logo.png" alt="Doss &amp; Spaulding Properties"></header>
+<main>
+{% if not appt %}
+  <div class="card"><h1>We couldn't find this appointment</h1><p class="muted">The link may be old. Please call or text us at (336) 810-1822.</p></div>
+{% else %}
+  <div class="card">
+    <h1>Your home inspection</h1>
+    <div class="muted">{{ appt.address }}</div>
+    {% if appt.status == "cancelled" %}
+      <div class="when">Cancelled</div>
+      <p class="muted">This visit was cancelled. We'll reach out to set a new time.</p>
+    {% elif appt.status in ("completed", "no_show") or past %}
+      <div class="when">{{ day }}</div>
+      <p class="muted">This visit has passed. Questions? Call or text (336) 810-1822.</p>
+    {% else %}
+      <div class="when">{{ day }}</div>
+      <div style="font-size:18px">{% if appt.key_entry %}between {{ at }} and {{ until }}{% else %}at {{ at }}{% endif %}</div>
+      {% if appt.key_entry %}
+        <div class="key">If you're not home, our inspector will let themselves in with a key and lock up when they're done.</div>
+      {% endif %}
+      {% if appt.status == "reschedule_requested" %}
+        <div class="done">Thanks, we got your request for a different time. We'll text you to confirm.</div>
+      {% elif appt.status == "cancel_requested" %}
+        <div class="done">Thanks, we got your request. We'll text you shortly.</div>
+      {% else %}
+        <div id="actions">
+          <div class="btns">
+            <button class="main" id="moveBtn">I need a different time</button>
+            <button class="alt" id="cancelBtn">I need to cancel</button>
+          </div>
+          <div id="form" style="display:none;margin-top:16px">
+            <label id="formLabel" class="muted"></label>
+            <textarea id="msg"></textarea>
+            <div class="btns"><button class="main" id="sendBtn">Send</button><button class="alt" id="backBtn">Back</button></div>
+            <div class="err" id="err"></div>
+          </div>
+        </div>
+        <div class="done" id="thanks" style="display:none"></div>
+      {% endif %}
+    {% endif %}
+  </div>
+  <footer>Doss &amp; Spaulding Properties · Questions? Call or text (336) 810-1822</footer>
+{% endif %}
+</main>
+{% if appt and appt.status == "scheduled" and not past %}
+<script>
+let what = "";
+const $ = s => document.querySelector(s);
+function open(kind){
+  what = kind;
+  $("#form").style.display = "block";
+  document.querySelector(".btns").style.display = "none";
+  $("#formLabel").textContent = kind === "reschedule" ? "What days and times work better for you?" : "Can you tell us why? We'll follow up to find a better time.";
+  $("#msg").placeholder = kind === "reschedule" ? "e.g. Any weekday after 3 PM, or Saturday morning" : "";
+  $("#msg").focus();
+}
+$("#moveBtn").onclick = () => open("reschedule");
+$("#cancelBtn").onclick = () => open("cancel");
+$("#backBtn").onclick = () => { $("#form").style.display = "none"; document.querySelector(".btns").style.display = "flex"; };
+$("#sendBtn").onclick = async () => {
+  $("#sendBtn").disabled = true;
+  try{
+    const r = await fetch(location.pathname, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({what, message: $("#msg").value})});
+    const d = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(d.error || "Something went wrong. Please call or text us.");
+    $("#actions").style.display = "none";
+    $("#thanks").style.display = "block";
+    $("#thanks").textContent = what === "reschedule" ? "Thanks, we got your request for a different time. We'll text you to confirm." : "Thanks, we got your request. We'll text you shortly.";
+  }catch(e){ $("#err").textContent = e.message; $("#sendBtn").disabled = false; }
+};
+</script>
+{% endif %}
+</body>
+</html>

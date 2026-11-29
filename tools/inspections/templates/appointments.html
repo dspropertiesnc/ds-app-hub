@@ -1,0 +1,304 @@
+{% extends "base.html" %}
+{% block title %}Inspection Appointments — Doss &amp; Spaulding{% endblock %}
+{% block nav %}<a href="/inspections/schedule">Schedule</a> · <a href="/inspections/">Inspections</a> · <a href="/">All tools</a>{% endblock %}
+{% block style %}
+  main{max-width:1100px}
+  h1{font-size:22px;margin:4px 0 2px}
+  .sub{color:var(--gray);font-size:13px;margin:0 0 14px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+  .card h2{font-size:15px;margin:0 0 10px}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:13px;background:#fbfaf7}
+  .dot{width:9px;height:9px;border-radius:50%;background:#bbb}.dot.ok{background:#2e7d32}.dot.bad{background:#c62828}.dot.warn{background:#d98b1c}
+  button{background:var(--accent);color:#fff;border:0;border-radius:7px;padding:7px 12px;font-weight:600;font-size:13px;cursor:pointer}
+  button.sec{background:#fff;color:var(--accent-dark);border:1px solid var(--accent)}
+  button.danger{background:#fff;color:#b71c1c;border:1px solid #e0a3a3}
+  button:disabled{opacity:.45;cursor:default}
+  input[type=text],input[type=date],input[type=time],input[type=number],select,textarea{border:1px solid var(--line);border-radius:7px;padding:7px 9px;font-size:13px;font-family:inherit}
+  label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--gray)}
+  .muted{color:var(--gray);font-size:13px}.err{color:#c62828}.ok{color:#2e7d32}
+  .help{font-size:12px;color:var(--gray);margin-top:6px}
+  .day{margin-top:14px}
+  .day h3{font-size:14px;margin:0 0 6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+  .ap{display:grid;grid-template-columns:110px 1fr auto;gap:10px;padding:9px 6px;border-bottom:1px solid #f1ece4;align-items:start}
+  .ap.hl{background:#fff8e8;border-radius:8px}
+  .ap .t{font-weight:700;font-size:14px}
+  .ap .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .tag{font-size:11px;border-radius:5px;padding:1px 6px;background:var(--sub);color:var(--accent-dark);font-weight:600;margin-left:4px}
+  .tag.key{background:#fff3d6;color:#8a5a00}.tag.req{background:#fde8e8;color:#b71c1c}.tag.done{background:#e8f1e8;color:#1b5e20}.tag.cx{background:#eee;color:#666}
+  .edit{grid-column:1/-1;background:#fbfaf7;border:1px solid var(--line);border-radius:8px;padding:10px}
+  .facts p{margin:3px 0;font-size:13px}
+  .keyok{color:#2e7d32}.keyno{color:#b71c1c}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  td,th{padding:5px;border-bottom:1px solid var(--line);text-align:left}
+  th{font-size:12px;color:var(--gray)}
+  td input{width:100%}
+  @media(max-width:700px){.ap{grid-template-columns:1fr}.ap .acts{justify-content:flex-start}}
+{% endblock %}
+{% block content %}
+<h1>Inspection Appointments</h1>
+<p class="sub">Book the time you agreed with the tenant. The inspector and tenants get a Google Calendar invite, tenants get a text with a link to ask for a different time, and everyone gets a reminder text the day before.</p>
+
+<div class="card">
+  <div class="row" id="conn"></div>
+  <div class="help" id="connHelp"></div>
+</div>
+
+<div class="card" id="attnCard" style="display:none">
+  <h2>Tenants asking for a change</h2>
+  <div id="attn"></div>
+</div>
+
+<div class="card">
+  <h2>Book an inspection</h2>
+  <div class="row">
+    <label class="f" style="flex:1;min-width:260px">Property
+      <input type="text" id="leaseSearch" list="leaseList" placeholder="Start typing an address">
+      <datalist id="leaseList"></datalist>
+    </label>
+  </div>
+  <div id="bookForm" style="display:none;margin-top:10px">
+    <div class="facts" id="facts"></div>
+    <div class="row" style="margin-top:10px">
+      <label class="f">Type<select id="bKind"></select></label>
+      <label class="f">Date<input type="date" id="bDate"></label>
+      <label class="f">Start<input type="time" id="bTime" step="900"></label>
+      <label class="f" id="bLenWrap">Minutes<input type="number" id="bLen" min="15" step="15" style="width:80px"></label>
+      <label class="f" id="bEndWrap" style="display:none">Window ends<input type="time" id="bEnd" step="900"></label>
+      <label class="f">Inspector<select id="bStaff"></select></label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="bKey"> Key entry (we'll use a key if they're not home)</label>
+      <span class="help" id="keyWhy" style="margin:0"></span>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="bNotify" checked> Text the tenants now</label>
+      <input type="text" id="bNotes" placeholder="Notes for the inspector (optional)" style="flex:1;min-width:240px">
+    </div>
+    <div class="row" style="margin-top:10px"><button id="bookBtn">Book it</button><span id="bookMsg" class="muted"></span></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="row" style="justify-content:space-between">
+    <h2 style="margin:0">Upcoming</h2>
+    <div class="row">
+      <select id="fStaff"><option value="">Everyone</option></select>
+      <button class="sec" id="prevWk">‹</button><span id="range" class="muted"></span><button class="sec" id="nextWk">›</button>
+      <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="showDone"> Show done and cancelled</label>
+    </div>
+  </div>
+  <div id="agenda"></div>
+</div>
+
+<div class="card">
+  <h2>Inspectors and coordinators</h2>
+  <p class="help" style="margin-top:0">The email gets the Google Calendar invite. Add everyone who goes out on inspections.</p>
+  <table><thead><tr><th>Name</th><th>Role</th><th>Email (calendar invites)</th><th>Phone</th><th></th></tr></thead><tbody id="staffRows"></tbody></table>
+  <div class="row" style="margin-top:8px"><button class="sec" id="addStaff">Add a person</button><button id="saveStaff">Save</button><span id="staffMsg" class="muted"></span></div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const Q = new URLSearchParams(location.search);
+let D = null, SCHED = [], LEASE = null, FACTS = null, weekStart = null, editing = null, HL = Q.get("appt");
+async function api(path, body){
+  const r = await fetch("/inspections/api/" + path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const d = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error || ("Error " + r.status));
+  return d;
+}
+const dt = s => new Date(s);
+const fday = d => d.toLocaleDateString([], {weekday:"long", month:"short", day:"numeric"});
+const ftime = d => d.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"});
+const iso = d => d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
+const staffName = id => ((D.staff || []).find(s => s.id === id) || {}).name || id || "Unassigned";
+const ST = {scheduled: "", reschedule_requested: '<span class="tag req">Tenant asked for a new time</span>', cancel_requested: '<span class="tag req">Tenant asked to cancel</span>', completed: '<span class="tag done">Done</span>', no_show: '<span class="tag req">No-show</span>', cancelled: '<span class="tag cx">Cancelled</span>'};
+
+function monday(d){ const x = new Date(d); x.setHours(0,0,0,0); const k = (x.getDay()+6)%7; x.setDate(x.getDate()-k); return x; }
+
+async function load(){
+  const from = new Date(weekStart); from.setDate(from.getDate()-1);
+  const to = new Date(weekStart); to.setDate(to.getDate()+13);
+  D = await api(`appointments?from=${iso(from)}&to=${iso(to)}`);
+  renderConn(); renderStaff(); renderAgenda(); renderAttn();
+  if(!$("#bStaff").options.length) fillForm();
+}
+
+function renderConn(){
+  const c = D.calendar;
+  $("#conn").innerHTML = `<span class="pill"><span class="dot ${c.connected?"ok":"bad"}"></span>${c.connected ? "Google Calendar (" + esc(c.user) + ")" : "Google Calendar not connected"}</span>`
+    + `<span class="pill"><span class="dot ${D.can_text?"ok":"bad"}"></span>${D.can_text ? "Texts from the Maintenance line" : "Texting not connected"}</span>`
+    + (c.connected ? `<button class="sec" id="calCheck">Check calendar</button>` : "");
+  $("#connHelp").innerHTML = c.connected ? "" : esc(c.problem) + " Bookings still save and text the tenants; calendar invites start once it's connected.";
+  if($("#calCheck")) $("#calCheck").onclick = async () => { try{ const r = await api("calendar/check", {}); $("#connHelp").innerHTML = `<span class="ok">Connected to "${esc(r.calendar)}" as ${esc(r.user)}.</span>`; }catch(e){ $("#connHelp").innerHTML = `<span class="err">${esc(e.message)}</span>`; } };
+}
+
+function apRow(a){
+  const s = dt(a.start), e = dt(a.end);
+  const tenants = (a.tenants||[]).map(t => `${esc(t.name)}${t.phone ? ` · <a href="tel:${esc(t.phone)}">${esc(t.phone)}</a>` : ""}`).join("<br>") || '<span class="muted">No tenants listed</span>';
+  const open = ["scheduled","reschedule_requested","cancel_requested"].includes(a.status);
+  const req = a.tenant_request ? `<div class="help"><b>Tenant:</b> ${esc(a.tenant_request.message || "(no message)")}</div>` : "";
+  const cal = a.gcal_event_id ? `<a href="${esc(a.gcal_link)}" target="_blank">Calendar</a>` : (a.calendar_error ? `<span class="err" title="${esc(a.calendar_error)}">No calendar invite</span>` : "");
+  return `<div class="ap ${String(a.id) === HL ? "hl" : ""}" id="ap${a.id}">
+    <div><div class="t">${a.key_entry ? ftime(s) + "–" + ftime(e) : ftime(s)}</div><div class="muted">${Math.round((e-s)/60000)} min</div></div>
+    <div><b>${esc(a.address)}</b> <span class="muted">· ${esc(a.kind)} · ${esc(staffName(a.staff_id))}</span>${a.key_entry ? '<span class="tag key">Key entry</span>' : ""} ${ST[a.status]||""}
+      <div class="muted" style="margin-top:3px">${tenants}</div>${req}${a.notes ? `<div class="help">${esc(a.notes)}</div>` : ""}
+      <div class="help">${cal}${cal ? " · " : ""}<a href="#" data-copy="${esc(a.link)}">Copy tenant link</a>${a.reminder_sent && a.reminder_sent !== "no phone" ? " · reminder sent" : ""}</div></div>
+    <div class="acts">${open ? `<button class="sec" data-move="${a.id}">Reschedule</button><button class="danger" data-cancel="${a.id}">Cancel</button>` : ""}
+      ${open && a.status !== "scheduled" ? `<button class="sec" data-keep="${a.id}">Keep this time</button>` : ""}
+      ${open && s < new Date() ? `<button class="sec" data-done="${a.id}">Done</button><button class="sec" data-noshow="${a.id}">No-show</button>` : ""}</div>
+    ${editing && editing.id === a.id ? editBox(a) : ""}
+  </div>`;
+}
+
+function editBox(a){
+  const s = dt(a.start), e = dt(a.end);
+  if(editing.mode === "cancel") return `<div class="edit"><div class="row"><input type="text" id="cxReason" placeholder="Reason (for the log)" style="flex:1"><label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="cxNotify" checked> Text the tenants</label><button class="danger" id="cxGo">Cancel the appointment</button><button class="sec" id="edClose">Back</button></div><div class="help" id="edMsg"></div></div>`;
+  return `<div class="edit"><div class="row">
+    <label class="f">Date<input type="date" id="mDate" value="${iso(s)}"></label>
+    <label class="f">Start<input type="time" id="mTime" step="900" value="${String(s.getHours()).padStart(2,"0")}:${String(s.getMinutes()).padStart(2,"0")}"></label>
+    ${a.key_entry ? `<label class="f">Window ends<input type="time" id="mEnd" step="900" value="${String(e.getHours()).padStart(2,"0")}:${String(e.getMinutes()).padStart(2,"0")}"></label>` : `<label class="f">Minutes<input type="number" id="mLen" min="15" step="15" style="width:80px" value="${Math.round((e-s)/60000)}"></label>`}
+    <label class="f">Inspector<select id="mStaff">${D.staff.map(x => `<option value="${esc(x.id)}" ${x.id===a.staff_id?"selected":""}>${esc(x.name)}</option>`).join("")}</select></label>
+    <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="mNotify" checked> Text the tenants</label>
+    <button id="mGo">Move it</button><button class="sec" id="edClose">Back</button></div><div class="help" id="edMsg"></div></div>`;
+}
+
+function renderAgenda(){
+  const end = new Date(weekStart); end.setDate(end.getDate()+7);
+  $("#range").textContent = `${weekStart.toLocaleDateString([], {month:"short", day:"numeric"})} – ${new Date(end - 86400000).toLocaleDateString([], {month:"short", day:"numeric"})}`;
+  const f = $("#fStaff").value, showDone = $("#showDone").checked;
+  const rows = (D.appointments||[]).filter(a => dt(a.start) >= weekStart && dt(a.start) < end && (!f || a.staff_id === f) && (showDone || !["cancelled","completed","no_show"].includes(a.status)));
+  const byDay = {};
+  rows.forEach(a => (byDay[iso(dt(a.start))] = byDay[iso(dt(a.start))] || []).push(a));
+  const days = Object.keys(byDay).sort();
+  $("#agenda").innerHTML = days.length ? days.map(k => `<div class="day"><h3>${fday(dt(k + "T12:00"))}</h3>${byDay[k].map(apRow).join("")}</div>`).join("") : `<p class="muted">Nothing booked this week.</p>`;
+  wireAgenda();
+  if(HL && $("#ap" + HL)){ $("#ap" + HL).scrollIntoView({block:"center"}); HL = null; }
+}
+
+function renderAttn(){
+  const req = (D.appointments||[]).filter(a => a.status === "reschedule_requested" || a.status === "cancel_requested");
+  $("#attnCard").style.display = req.length ? "block" : "none";
+  $("#attn").innerHTML = req.map(a => `<p><b>${esc(a.address)}</b> · ${fday(dt(a.start))} ${ftime(dt(a.start))} · ${a.status === "cancel_requested" ? "asked to cancel" : "asked for a new time"}${a.tenant_request && a.tenant_request.message ? `: “${esc(a.tenant_request.message)}”` : ""} <a href="?appt=${a.id}" data-goto="${a.id}">Open</a></p>`).join("");
+  document.querySelectorAll("[data-goto]").forEach(x => x.onclick = ev => { ev.preventDefault(); const a = D.appointments.find(y => y.id == x.dataset.goto); weekStart = monday(dt(a.start)); HL = String(a.id); editing = {id: a.id, mode: "move"}; renderAgenda(); });
+}
+
+function wireAgenda(){
+  document.querySelectorAll("[data-move]").forEach(b => b.onclick = () => { editing = {id: +b.dataset.move, mode: "move"}; renderAgenda(); });
+  document.querySelectorAll("[data-cancel]").forEach(b => b.onclick = () => { editing = {id: +b.dataset.cancel, mode: "cancel"}; renderAgenda(); });
+  document.querySelectorAll("[data-keep]").forEach(b => b.onclick = () => act(`appointments/${b.dataset.keep}/status`, {status: "scheduled"}));
+  document.querySelectorAll("[data-done]").forEach(b => b.onclick = () => act(`appointments/${b.dataset.done}/status`, {status: "completed"}));
+  document.querySelectorAll("[data-noshow]").forEach(b => b.onclick = () => act(`appointments/${b.dataset.noshow}/status`, {status: "no_show"}));
+  document.querySelectorAll("[data-copy]").forEach(x => x.onclick = ev => { ev.preventDefault(); navigator.clipboard.writeText(x.dataset.copy); x.textContent = "Copied"; });
+  if($("#edClose")) $("#edClose").onclick = () => { editing = null; renderAgenda(); };
+  if($("#mGo")) $("#mGo").onclick = async () => {
+    const body = {date: $("#mDate").value, time: $("#mTime").value, staff_id: $("#mStaff").value, notify: $("#mNotify").checked};
+    if($("#mEnd")) body.end_time = $("#mEnd").value; else body.minutes = +$("#mLen").value;
+    await editAct(`appointments/${editing.id}/reschedule`, body);
+  };
+  if($("#cxGo")) $("#cxGo").onclick = async () => {
+    if($("#cxGo").dataset.armed !== "1"){ $("#cxGo").dataset.armed = "1"; $("#cxGo").textContent = "Click again to cancel it"; return; }
+    await editAct(`appointments/${editing.id}/cancel`, {reason: $("#cxReason").value, notify: $("#cxNotify").checked});
+  };
+}
+
+async function editAct(path, body, force){
+  $("#edMsg").textContent = "Saving…";
+  try{
+    const r = await api(path, Object.assign({}, body, force ? {force: true} : {}));
+    editing = null; await load();
+    flash(r);
+  }catch(e){
+    if(/Book anyway/.test(e.message)){ $("#edMsg").innerHTML = `<span class="err">${esc(e.message)}</span> <button class="sec" id="force">Do it anyway</button>`; $("#force").onclick = () => editAct(path, body, true); }
+    else $("#edMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`;
+  }
+}
+async function act(path, body){ try{ await api(path, body); await load(); }catch(e){ alert(e.message); } }
+function flash(r){ if(r && r.result){ const m = $("#bookMsg"); m.innerHTML = `<span class="ok">${esc(r.address)}: ${esc(r.result.calendar)}. ${esc(r.result.text)}.</span>`; } }
+
+// ---------- booking ----------
+async function loadSchedule(){
+  try{
+    const s = await (await fetch("/inspections/api/schedule")).json();
+    const order = {overdue: 0, soon: 1, ok: 2, done: 3};
+    SCHED = (s.rows||[]).slice().sort((a,b) => (order[a.status]-order[b.status]) || String(a.due||"").localeCompare(String(b.due||"")));
+    $("#leaseList").innerHTML = SCHED.map(r => `<option value="${esc(r.address)}">${esc(({overdue:"Overdue",soon:"Due soon",ok:"OK",done:"Done"})[r.status] || "")}${r.due ? " · due " + esc(r.due) : ""}</option>`).join("");
+    const want = Q.get("lease");
+    if(want){ const r = SCHED.find(x => String(x.lease_id) === want); if(r){ $("#leaseSearch").value = r.address; pickLease(r); } }
+  }catch(e){}
+}
+function fillForm(){
+  $("#bKind").innerHTML = D.kinds.map(k => `<option>${esc(k)}</option>`).join("");
+  $("#bStaff").innerHTML = D.staff.map(s => `<option value="${esc(s.id)}">${esc(s.name)}${s.role ? " (" + esc(s.role) + ")" : ""}</option>`).join("");
+  $("#fStaff").innerHTML = `<option value="">Everyone</option>` + D.staff.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
+  $("#bLen").value = D.default_minutes[$("#bKind").value] || 30;
+}
+async function pickLease(r){
+  LEASE = r; $("#bookForm").style.display = "block"; $("#facts").innerHTML = '<p class="muted">Loading…</p>';
+  try{ FACTS = await api("appointments/lease/" + encodeURIComponent(r.lease_id)); }catch(e){ $("#facts").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  const t = FACTS.tenants.map(t => `${esc(t.name)}${t.phone ? " · " + esc(t.phone) : ' · <span class="err">no phone</span>'}${t.email ? " · " + esc(t.email) : ""}`).join("<br>") || '<span class="err">No tenants on the lease</span>';
+  const pets = FACTS.pets.length ? `<p class="keyno">Pets: ${esc(FACTS.pets.map(p => p.type + (p.name ? " (" + p.name + ")" : "")).join(", "))}</p>` : `<p class="keyok">No pets on the lease</p>`;
+  const open = FACTS.open.length ? `<p class="err">Already booked: ${FACTS.open.map(a => fday(dt(a.start)) + " " + ftime(dt(a.start))).join(", ")}</p>` : "";
+  $("#facts").innerHTML = `<p><b>${esc(r.address)}</b> · ${esc(({overdue:"Overdue",soon:"Due soon",ok:"OK",done:"Done"})[r.status] || "")}${r.due ? " · due " + esc(r.due) : ""}</p><p>${t}</p>${pets}${open}`;
+  const blocked = FACTS.key_entry_blockers.length;
+  $("#bKey").checked = false; $("#bKey").disabled = !!blocked;
+  $("#keyWhy").innerHTML = blocked ? `Not allowed: ${esc(FACTS.key_entry_blockers.join("; "))}.` : `Needs ${D.key_notice_hours} hours' notice. Tenants get a text saying we'll use a key if they're not home.`;
+  keyToggle();
+}
+function keyToggle(){
+  const k = $("#bKey").checked;
+  $("#bEndWrap").style.display = k ? "flex" : "none"; $("#bLenWrap").style.display = k ? "none" : "flex";
+  if(k && !$("#bEnd").value && $("#bTime").value){ const [h,m] = $("#bTime").value.split(":").map(Number); $("#bEnd").value = String(Math.min(h+3, 20)).padStart(2,"0") + ":" + String(m).padStart(2,"0"); }
+}
+$("#leaseSearch").oninput = () => { const r = SCHED.find(x => x.address === $("#leaseSearch").value); if(r) pickLease(r); };
+$("#bKind").onchange = () => { $("#bLen").value = D.default_minutes[$("#bKind").value] || 30; };
+$("#bKey").onchange = keyToggle;
+$("#bTime").onchange = () => { if($("#bKey").checked){ $("#bEnd").value = ""; keyToggle(); } };
+async function book(force){
+  if(!LEASE) return;
+  const body = {lease_id: LEASE.lease_id, kind: $("#bKind").value, date: $("#bDate").value, time: $("#bTime").value, staff_id: $("#bStaff").value,
+                key_entry: $("#bKey").checked, notes: $("#bNotes").value, notify: $("#bNotify").checked, force: !!force};
+  if(body.key_entry) body.end_time = $("#bEnd").value; else body.minutes = +$("#bLen").value;
+  $("#bookBtn").disabled = true; $("#bookMsg").textContent = "Booking…";
+  try{
+    const r = await api("appointments/book", body);
+    weekStart = monday(dt(r.start)); HL = String(r.id);
+    $("#bookForm").style.display = "none"; $("#leaseSearch").value = ""; LEASE = null;
+    await load(); flash(r);
+  }catch(e){
+    if(/Book anyway/.test(e.message)){ $("#bookMsg").innerHTML = `<span class="err">${esc(e.message)}</span> <button class="sec" id="forceBook">Book anyway</button>`; $("#forceBook").onclick = () => book(true); }
+    else $("#bookMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`;
+  }
+  $("#bookBtn").disabled = false;
+}
+$("#bookBtn").onclick = () => book(false);
+
+// ---------- staff ----------
+let STAFF = [];
+function renderStaff(){
+  if(document.activeElement && document.activeElement.closest && document.activeElement.closest("#staffRows")) return;
+  STAFF = D.staff.map(s => Object.assign({}, s));
+  drawStaff();
+}
+function drawStaff(){
+  $("#staffRows").innerHTML = STAFF.map((s,i) => `<tr>${["name","role","email","phone"].map(k => `<td><input type="text" data-i="${i}" data-k="${k}" value="${esc(s[k])}"></td>`).join("")}<td><button class="danger" data-del="${i}">Remove</button></td></tr>`).join("");
+  document.querySelectorAll("#staffRows input").forEach(inp => inp.oninput = () => { STAFF[+inp.dataset.i][inp.dataset.k] = inp.value; });
+  document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { STAFF.splice(+b.dataset.del, 1); drawStaff(); });
+}
+$("#addStaff").onclick = () => { STAFF.push({id: "", name: "", role: "Inspector", email: "", phone: ""}); drawStaff(); };
+$("#saveStaff").onclick = async () => { try{ const r = await api("staff", {staff: STAFF}); D.staff = r.staff; $("#staffMsg").innerHTML = '<span class="ok">Saved.</span>'; fillForm(); renderStaff(); }catch(e){ $("#staffMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; } };
+
+$("#prevWk").onclick = () => { weekStart.setDate(weekStart.getDate()-7); editing = null; load(); };
+$("#nextWk").onclick = () => { weekStart.setDate(weekStart.getDate()+7); editing = null; load(); };
+$("#fStaff").onchange = renderAgenda; $("#showDone").onchange = renderAgenda;
+weekStart = monday(new Date());
+(async () => {
+  if(HL){ try{ const all = await api("appointments?from=2020-01-01&to=2100-01-01"); const a = all.appointments.find(x => String(x.id) === HL); if(a) weekStart = monday(dt(a.start)); }catch(e){} }
+  await load(); await loadSchedule();
+  const t = new Date(); t.setDate(t.getDate()+1); $("#bDate").value = iso(t); $("#bTime").value = "10:00";
+})();
+window.acRefresh = load;
+</script>
+{% include "_chat.html" %}
+{% endblock %}

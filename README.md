@@ -320,5 +320,18 @@ Review (default; staff check, edit and enter each one), Auto (fills blanks and a
 still wait for review) or Off. It waits up to `NEWPROP_PDF_WAIT_HOURS` (48) for the PDF to sync, then uses the
 typed answers alone. The first run looks back 14 days.
 
+**Inspection Appointments** (`/inspections/appointments`). Staff book the time agreed with the tenant (from the
+page, from "Book the inspection" on a schedule row, or through the chat). Booking puts the event on the "D&S
+Inspections" Google Calendar of `GOOGLE_CALENDAR_USER` (created on first use; `GOOGLE_CALENDAR_ID` to use another)
+with the inspector and tenants invited, and texts the tenants from the Quo Maintenance line with a private link
+(`/inspections/visit/<token>`, no hub sign-in) where they can ask for a different time or to cancel; requests show
+at the top of the page and post to #maintenance. Day-before reminder texts go out from `APPT_REMINDER_HOUR` (10 AM)
+unless the time was set that same day. Reschedule and cancel update the invite and text the tenants. Key entry
+(we'll use a key if they're not home) needs no pets on the lease, no unauthorized-pet note and
+`KEY_ENTRY_NOTICE_HOURS` (24) of notice; it books a window instead of a time. Double-booking an inspector asks
+first. Google setup: a service account with a JSON key (`GOOGLE_SERVICE_ACCOUNT_JSON`), Calendar API on, and
+domain-wide delegation for scope `https://www.googleapis.com/auth/calendar` in the Workspace admin console (service
+accounts can't send invitations without it). Without it, bookings still save and texts still go out.
+
 **Ask Claude.** A chat panel on both Inspections pages (`/inspections/api/chat`, the hub's `ANTHROPIC_API_KEY`,
 model `INSPECTIONS_CHAT_MODEL`). Same tools as the connector plus the move-in tools. Changes need a "yes" first.
