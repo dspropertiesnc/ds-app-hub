@@ -54,6 +54,9 @@ def init():
             title TEXT, object_type_id INTEGER, owner_was INTEGER, tenant_was INTEGER,
             owner INTEGER, tenant INTEGER, ok INTEGER, error TEXT)""")
         c.execute("CREATE INDEX IF NOT EXISTS events_ts ON events(ts)")
+        c.execute("""CREATE TABLE IF NOT EXISTS movein_overrides (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, address TEXT, due_date TEXT, invite_date TEXT,
+            note TEXT, author TEXT, status TEXT, inspection_id TEXT, detail TEXT, updated TEXT)""")
         c.execute("""CREATE TABLE IF NOT EXISTS notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, lease_id TEXT, address TEXT, kind TEXT,
             text TEXT, author TEXT)""")
@@ -185,3 +188,33 @@ def unskip_unit(address):
     items = [x for x in schedule_skips() if x["address"].lower() != address.lower()]
     set("schedule_skip", json.dumps(items))
     log("schedule", "Put %s back on the inspection schedule" % address)
+
+
+# ---------- move-in inspection exceptions (e.g. lease starts 12/01, move-in 01/01, due 01/05) ----------
+def add_movein_override(address, due_date, invite_date="", note="", author=""):
+    with _lock, _conn() as c:
+        # a newer exception for the same address replaces any pending one
+        c.execute("UPDATE movein_overrides SET status='replaced', updated=? WHERE lower(address)=lower(?) AND "
+                  "status='pending'", (_now(), address))
+        cur = c.execute("INSERT INTO movein_overrides(ts,address,due_date,invite_date,note,author,status,updated) "
+                        "VALUES(?,?,?,?,?,?, 'pending', ?)", (_now(), address, due_date, invite_date or "",
+                                                              (note or "").strip()[:300], (author or "").strip()[:80],
+                                                              _now()))
+        return cur.lastrowid
+
+
+def movein_overrides(status=None, limit=100, oid=None):
+    q, args = "SELECT * FROM movein_overrides", []
+    if oid:
+        q += " WHERE id=?"; args.append(int(oid))
+    elif status:
+        q += " WHERE status=?"; args.append(status)
+    q += " ORDER BY id DESC LIMIT ?"; args.append(int(limit))
+    with _conn() as c:
+        return [dict(r) for r in c.execute(q, args)]
+
+
+def update_movein_override(oid, status, inspection_id=None, detail=None):
+    with _lock, _conn() as c:
+        c.execute("UPDATE movein_overrides SET status=?, inspection_id=COALESCE(?, inspection_id), "
+                  "detail=COALESCE(?, detail), updated=? WHERE id=?", (status, inspection_id, detail, _now(), int(oid)))

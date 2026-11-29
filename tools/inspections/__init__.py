@@ -11,7 +11,7 @@ Everything runs from the dashboard first. The hourly run and live sharing are sw
 off/preview until each piece is confirmed on the live accounts.
 """
 from flask import Blueprint, request, jsonify, render_template, Response
-from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact
+from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact, movein, assistant
 
 bp = Blueprint("inspections", __name__, url_prefix="/inspections", template_folder="templates")
 
@@ -156,9 +156,9 @@ def api_share_path_test():
 
 @bp.route("/api/rentcheck/probe")
 def api_rentcheck_probe():
-    params = {k: v for k, v in request.args.items() if k != "path"}
+    params = {k: v for k, v in request.args.items() if k not in ("path", "raw")}
     try:
-        return jsonify(rentcheck.probe(request.args.get("path", ""), params))
+        return jsonify(rentcheck.probe(request.args.get("path", ""), params, raw=request.args.get("raw") == "1"))
     except Exception as e:
         return _err(e)
 
@@ -168,6 +168,49 @@ def api_rentvine_probe():
     params = {k: v for k, v in request.args.items() if k != "path"}
     try:
         return jsonify(rv.probe(request.args.get("path", ""), params))
+    except Exception as e:
+        return _err(e)
+
+
+# ---------- move-in inspections ----------
+@bp.route("/api/movein")
+def api_movein():
+    st = movein.status() if rentcheck.configured() else {"automation": None, "error": "RentCheck isn't connected"}
+    st["overrides"] = store.movein_overrides(limit=40)
+    st["due_days"] = movein.DUE_DAYS
+    return jsonify(st)
+
+
+@bp.route("/api/movein/setup", methods=["POST"])
+def api_movein_setup():
+    try:
+        return jsonify({"ok": True, "created": movein.create_automation()})
+    except Exception as e:
+        store.log("movein", "Couldn't create the move-in automation: %s" % e, ok=False)
+        return _err(e)
+
+
+@bp.route("/api/movein/override", methods=["POST"])
+def api_movein_override():
+    d = request.get_json(silent=True) or {}
+    try:
+        if d.get("cancel"):
+            store.update_movein_override(d["cancel"], "cancelled", detail="Cancelled on the dashboard")
+            store.log("movein", "Cancelled move-in exception %s" % d["cancel"])
+            return jsonify({"ok": True})
+        return jsonify({"ok": True, "override": movein.add_override(d.get("address"), d.get("due_date"),
+                                                                     d.get("invite_date"), d.get("note") or "",
+                                                                     d.get("author") or "")})
+    except Exception as e:
+        return _err(e)
+
+
+# ---------- Ask Claude ----------
+@bp.route("/api/chat", methods=["POST"])
+def api_chat():
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify(assistant.chat(d.get("messages") or [], d.get("author") or ""))
     except Exception as e:
         return _err(e)
 

@@ -213,6 +213,8 @@ $("#refresh").onclick = async () => {
 };
 document.querySelectorAll(".chip").forEach(ch => ch.onclick = () => { document.querySelectorAll(".chip").forEach(c => c.classList.remove("on")); ch.classList.add("on"); filter = ch.dataset.f; render(); });
 $("#q").oninput = render;
+window.acRefresh = load;
 load();
 </script>
+{% include "_chat.html" %}
 {% endblock %}

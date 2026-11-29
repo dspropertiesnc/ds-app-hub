@@ -238,8 +238,11 @@ def summary(insp):
     }
 
 
-def probe(path, params=None):
+def probe(path, params=None, raw=False):
     if not path.startswith("/v") or ".." in path:
         raise ValueError("path must look like /v1/... /v2/... or /v3/...")
+    data = get(path, params or None)
+    if raw:
+        return data
     from .rv import _shape
-    return _shape(get(path, params or None))
+    return _shape(data)

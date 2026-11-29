@@ -1,0 +1,55 @@
+<style>
+  #ac-btn{position:fixed;right:20px;bottom:20px;z-index:50;background:var(--accent);color:#fff;border:0;border-radius:999px;padding:11px 16px;font-weight:700;font-size:14px;box-shadow:0 4px 14px rgba(0,0,0,.18);cursor:pointer}
+  #ac-panel{position:fixed;right:20px;bottom:74px;z-index:50;width:380px;max-width:calc(100vw - 40px);height:520px;max-height:calc(100vh - 110px);background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);display:none;flex-direction:column;overflow:hidden}
+  #ac-panel.open{display:flex}
+  #ac-head{padding:10px 14px;border-bottom:1px solid var(--line);font-weight:700;display:flex;align-items:center;gap:8px}
+  #ac-head .x{margin-left:auto;cursor:pointer;color:var(--gray);font-weight:400}
+  #ac-log{flex:1;overflow:auto;padding:12px 14px;font-size:13px;line-height:1.45}
+  .ac-m{margin:0 0 10px;white-space:pre-wrap}
+  .ac-m.user{background:var(--sub);border-radius:10px;padding:8px 10px;margin-left:40px}
+  .ac-m.bot{margin-right:20px}
+  .ac-m.note{color:var(--gray);font-size:12px}
+  #ac-form{display:flex;gap:6px;padding:10px;border-top:1px solid var(--line)}
+  #ac-in{flex:1;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:13px;font-family:inherit;resize:none;height:38px}
+  #ac-send{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:0 14px;font-weight:700;cursor:pointer}
+</style>
+<button id="ac-btn" type="button">Ask Claude</button>
+<div id="ac-panel">
+  <div id="ac-head">Ask Claude <span class="muted" style="font-weight:400;font-size:12px">inspections</span><span class="x" id="ac-clear" title="Start over">Clear</span><span class="x" id="ac-close">✕</span></div>
+  <div id="ac-log"></div>
+  <form id="ac-form"><textarea id="ac-in" placeholder="e.g. 1401 Pebble moves in 1/1, give them until 1/5 for the move-in inspection"></textarea><button id="ac-send">Send</button></form>
+</div>
+<script>
+(function(){
+  const KEY = "ds-insp-chat";
+  let hist = [];
+  try{ hist = JSON.parse(sessionStorage.getItem(KEY) || "[]"); }catch(e){ hist = []; }
+  const log = document.getElementById("ac-log"), panel = document.getElementById("ac-panel"), input = document.getElementById("ac-in");
+  const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  function save(){ try{ sessionStorage.setItem(KEY, JSON.stringify(hist.slice(-30))); }catch(e){} }
+  function draw(extra){
+    log.innerHTML = (hist.length ? "" : `<div class="ac-m note">Ask about overdue walkthroughs, a tenant's pets, flagged items, report sharing, or set a move-in inspection exception. Anything that changes something asks you to confirm first.</div>`)
+      + hist.map(m => `<div class="ac-m ${m.role === "user" ? "user" : "bot"}">${esc(m.content)}</div>`).join("") + (extra || "");
+    log.scrollTop = log.scrollHeight;
+  }
+  document.getElementById("ac-btn").onclick = () => { panel.classList.toggle("open"); draw(); if(panel.classList.contains("open")) input.focus(); };
+  document.getElementById("ac-close").onclick = () => panel.classList.remove("open");
+  document.getElementById("ac-clear").onclick = () => { hist = []; save(); draw(); };
+  input.addEventListener("keydown", e => { if(e.key === "Enter" && !e.shiftKey){ e.preventDefault(); document.getElementById("ac-form").requestSubmit(); } });
+  document.getElementById("ac-form").onsubmit = async e => {
+    e.preventDefault();
+    const text = input.value.trim(); if(!text) return;
+    input.value = ""; hist.push({role: "user", content: text}); save();
+    draw(`<div class="ac-m note">Thinking…</div>`);
+    try{
+      const r = await fetch("/inspections/api/chat", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({messages: hist})});
+      const d = await r.json();
+      if(!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+      hist.push({role: "assistant", content: d.reply}); save();
+      const did = (d.actions || []).filter(a => !a.ok).map(a => a.tool + ": " + a.error);
+      draw(did.length ? `<div class="ac-m note">${esc(did.join(" | "))}</div>` : "");
+      if((d.actions || []).some(a => a.ok && /move_in|sharing|run_now/.test(a.tool)) && window.acRefresh) window.acRefresh();
+    }catch(err){ draw(`<div class="ac-m note" style="color:#c62828">${esc(err.message)}</div>`); }
+  };
+})();
+</script>
