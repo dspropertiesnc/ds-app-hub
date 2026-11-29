@@ -115,7 +115,8 @@ const iso = d => d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") 
 const staffName = id => ((D.staff || []).find(s => s.id === id) || {}).name || id || "Unassigned";
 const ST = {scheduled: "", reschedule_requested: '<span class="tag req">Tenant asked for a new time</span>', cancel_requested: '<span class="tag req">Tenant asked to cancel</span>', completed: '<span class="tag done">Done</span>', no_show: '<span class="tag req">No-show</span>', cancelled: '<span class="tag cx">Cancelled</span>'};
 
-function monday(d){ const x = new Date(d); x.setHours(0,0,0,0); const k = (x.getDay()+6)%7; x.setDate(x.getDate()-k); return x; }
+// the agenda shows 7 days starting from a day (today by default), so Sunday evening shows the week ahead
+function monday(d){ const x = new Date(d); x.setHours(0,0,0,0); return x; }
 
 async function load(){
   const from = new Date(weekStart); from.setDate(from.getDate()-1);
@@ -166,13 +167,14 @@ function editBox(a){
 
 function renderAgenda(){
   const end = new Date(weekStart); end.setDate(end.getDate()+7);
-  $("#range").textContent = `${weekStart.toLocaleDateString([], {month:"short", day:"numeric"})} – ${new Date(end - 86400000).toLocaleDateString([], {month:"short", day:"numeric"})}`;
+  const today = monday(new Date());
+  $("#range").textContent = weekStart.getTime() === today.getTime() ? "Next 7 days" : `${weekStart.toLocaleDateString([], {month:"short", day:"numeric"})} – ${new Date(end - 86400000).toLocaleDateString([], {month:"short", day:"numeric"})}`;
   const f = $("#fStaff").value, showDone = $("#showDone").checked;
   const rows = (D.appointments||[]).filter(a => dt(a.start) >= weekStart && dt(a.start) < end && (!f || a.staff_id === f) && (showDone || !["cancelled","completed","no_show"].includes(a.status)));
   const byDay = {};
   rows.forEach(a => (byDay[iso(dt(a.start))] = byDay[iso(dt(a.start))] || []).push(a));
   const days = Object.keys(byDay).sort();
-  $("#agenda").innerHTML = days.length ? days.map(k => `<div class="day"><h3>${fday(dt(k + "T12:00"))}</h3>${byDay[k].map(apRow).join("")}</div>`).join("") : `<p class="muted">Nothing booked this week.</p>`;
+  $("#agenda").innerHTML = days.length ? days.map(k => `<div class="day"><h3>${fday(dt(k + "T12:00"))}</h3>${byDay[k].map(apRow).join("")}</div>`).join("") : `<p class="muted">Nothing booked in these 7 days.</p>`;
   wireAgenda();
   if(HL && $("#ap" + HL)){ $("#ap" + HL).scrollIntoView({block:"center"}); HL = null; }
 }
