@@ -11,7 +11,7 @@ Everything runs from the dashboard first. The hourly run and live sharing are sw
 off/preview until each piece is confirmed on the live accounts.
 """
 from flask import Blueprint, request, jsonify, render_template, Response
-from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact, movein, assistant
+from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact, movein, assistant, newprop
 
 bp = Blueprint("inspections", __name__, url_prefix="/inspections", template_folder="templates")
 
@@ -52,7 +52,7 @@ def api_status():
 def api_settings():
     d = request.get_json(silent=True) or {}
     allowed = {"autorun": ("0", "1"), "alerts": ("0", "1"), "sharing_mode": ("off", "preview", "live"),
-               "movein_mode": ("off", "preview", "live")}
+               "movein_mode": ("off", "preview", "live"), "newprop_mode": ("off", "review", "auto")}
     changed = []
     for k, ok in allowed.items():
         if k in d:
@@ -215,6 +215,65 @@ def api_movein_override():
                                                                      d.get("author") or "")})
     except Exception as e:
         return _err(e)
+
+
+# ---------- new-property data (filters, water shutoff, appliances -> Rentvine) ----------
+@bp.route("/api/newprop")
+def api_newprop():
+    rows = store.newprops(limit=30)
+    return jsonify({"mode": newprop.mode(), "reviews": rows,
+                    "applied": sum(1 for r in rows if r["status"] in ("applied", "partial")),
+                    "model": newprop.MODEL})
+
+
+@bp.route("/api/newprop/scan", methods=["POST"])
+def api_newprop_scan():
+    ok = pipeline.start_job("new property", lambda progress: newprop.run())
+    return jsonify({"started": ok}), (200 if ok else 409)
+
+
+@bp.route("/api/newprop/reread", methods=["POST"])
+def api_newprop_reread():
+    d = request.get_json(silent=True) or {}
+    rev = store.newprop_for(d.get("inspection_id"))
+    if not rev:
+        return _err("Unknown inspection")
+
+    def job(progress):
+        rows = [r for r in rentcheck.list_inspections(search=rev["address"].split(",")[0], page_size=25,
+                                                      max_pages=1) if r.get("id") == rev["inspection_id"]]
+        if not rows:
+            raise RuntimeError("Couldn't find that inspection in RentCheck.")
+        out = newprop.process(rows[0], force=True)
+        return {"status": out["status"], "address": out["address"]}
+    ok = pipeline.start_job("new property", job)
+    return jsonify({"started": ok}), (200 if ok else 409)
+
+
+@bp.route("/api/newprop/apply", methods=["POST"])
+def api_newprop_apply():
+    d = request.get_json(silent=True) or {}
+    rev = store.newprop_for(d.get("inspection_id"))
+    if not rev or not rev.get("proposal"):
+        return _err("Nothing to apply for that inspection")
+    try:
+        return jsonify(newprop.apply(rev, only={"fields": d.get("fields") or [],
+                                                 "appliances": d.get("appliances") or []},
+                                     author=d.get("author") or "dashboard"))
+    except Exception as e:
+        store.log("newprop", "Applying %s failed: %s" % (rev["address"], e), ok=False, ref=rev["inspection_id"])
+        return _err(e)
+
+
+@bp.route("/api/newprop/dismiss", methods=["POST"])
+def api_newprop_dismiss():
+    d = request.get_json(silent=True) or {}
+    rev = store.newprop_for(d.get("inspection_id"))
+    if not rev:
+        return _err("Unknown inspection")
+    store.update_newprop(rev["inspection_id"], status="dismissed")
+    store.log("newprop", "Dismissed the Rentvine data for %s" % rev["address"], ref=rev["inspection_id"])
+    return jsonify({"ok": True})
 
 
 # ---------- Ask Claude ----------

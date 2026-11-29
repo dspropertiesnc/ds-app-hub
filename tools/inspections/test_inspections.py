@@ -2,12 +2,17 @@
 
 Run: python -m unittest tools.inspections.test_inspections
 """
-import datetime, os, json, tempfile, unittest
+import datetime, io, os, json, tempfile, unittest
 from unittest import mock
 
 os.environ.setdefault("INSPECTIONS_DB", os.path.join(tempfile.mkdtemp(), "insp.db"))
 
 from tools.inspections import rules, slack, mcp, pipeline, store
+
+# Importing the package (tools/inspections/__init__) sets up the store before this file can choose its path,
+# so point it at a fresh database here: every run starts empty.
+store.DB_PATH = os.path.join(tempfile.mkdtemp(), "insp.db")
+store.init()
 
 
 def att(aid, otype, owner=False, tenant=False, fid=1):
@@ -460,6 +465,96 @@ class MoveInTests(unittest.TestCase):
             out = movein.run()
         cr.assert_not_called()
         self.assertEqual((out["live"], out["created"]), (False, 0))
+
+
+class NewPropertyTests(unittest.TestCase):
+    def setUp(self):
+        store.init()
+
+    EXTRACTED = {"filters": [{"size": "12x12x1", "location": "Room over garage"},
+                             {"size": "20x20", "location": "Above stairs"}],
+                 "water_shutoff": "Closet floor in the bedroom next to the garage",
+                 "appliances": [{"type": "Refrigerator", "brand": "GE", "model": "GWE19JSLPFSS", "serial": "",
+                                 "fuel": "unknown", "evidence": "data plate photo", "confidence": "high"},
+                                {"type": "Central Air Conditioning", "brand": "Carrier", "model": "48C15320",
+                                 "serial": "1234X", "fuel": "unknown", "confidence": "high"},
+                                {"type": "Water Heater", "brand": "AO Smith", "model": "GCR-50", "serial": "",
+                                 "fuel": "gas", "confidence": "medium"}],
+                 "notes": ""}
+    CURRENT = {"Filter 1 Size": ("11", "5", "12x12x1"), "Filter 1 Location": ("12", "5", "room over garage"),
+               "Filter 2 Size": ("13", "5", ""), "Filter 2 Location": ("14", "5", "Upstairs hall"),
+               "Water Shutoff Location": ("17", "5", "")}
+
+    def test_propose(self):
+        from tools.inspections import newprop
+        cur_apps = [{"id": "222", "type_id": 16, "brand": "", "model": "48C15320", "serial": "", "description": ""}]
+        p = newprop.propose(self.EXTRACTED, self.CURRENT, cur_apps)
+        acts = {f["field"]: f["action"] for f in p["fields"]}
+        self.assertEqual(acts, {"Filter 1 Size": "same", "Filter 1 Location": "same", "Filter 2 Size": "set",
+                                "Filter 2 Location": "replace", "Water Shutoff Location": "set"})
+        apps = {a["type"]: a for a in p["appliances"]}
+        self.assertEqual(apps["Refrigerator"]["action"], "create")
+        self.assertEqual(apps["Central Air Conditioning"]["action"], "update")
+        self.assertEqual(apps["Central Air Conditioning"]["fill"], {"brand": "Carrier", "serial": "1234X"})
+        self.assertEqual(apps["Water Heater"]["description"], "Gas")
+
+    def test_apply_writes_selected_items(self):
+        from tools.inspections import newprop
+        cur_apps = [{"id": "222", "type_id": 16, "brand": "", "model": "48C15320", "serial": "", "description": ""}]
+        prop = newprop.propose(self.EXTRACTED, self.CURRENT, cur_apps)
+        store.save_newprop({"inspection_id": "NP1", "address": "1401 Pebble Drive", "unit_id": "169",
+                            "property_id": "153", "status": "pending", "proposal": prop})
+        rev = store.newprop_for("NP1")
+        calls = []
+        with mock.patch.object(newprop, "unit_fields", return_value=self.CURRENT), \
+             mock.patch.object(newprop.rv, "_send", side_effect=lambda m, p, b: calls.append((m, p, b)) or (200, {})):
+            out = newprop.apply(rev, only={"fields": [{"field": "Water Shutoff Location", "proposed": "Bedroom closet"}],
+                                           "appliances": [{"index": 0, "model": "GWE19JSLPFSS"}, {"index": 1}]})
+        self.assertEqual(calls[0], ("POST", "/custom-fields/values/6/169", {"17": "Bedroom closet",
+                                                                              "customFieldCategoryID": "5"}))
+        self.assertEqual(calls[1][1], "/properties/153/units/169/appliances")
+        self.assertEqual(calls[1][2]["applianceTypeID"], "10")
+        self.assertEqual(calls[2], ("POST", "/properties/153/units/169/appliances/222",
+                                    {"brand": "Carrier", "serialNumber": "1234X"}))
+        self.assertEqual(out["status"], "applied")
+        self.assertEqual(store.newprop_for("NP1")["status"], "applied")
+
+    def test_trim_pdf_keeps_relevant_pages(self):
+        from tools.inspections import newprop
+        from reportlab.pdfgen import canvas
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf)
+        for text in ["Bedroom walls", "Living room floor", "General - Air Filter #1 size 20x20", "Photos",
+                     "Kitchen - Dishwasher Model Number", "Garage door", "Yard"]:
+            c.drawString(72, 720, text); c.showPage()
+        c.save()
+        out, kept, total = newprop.trim_pdf(buf.getvalue())
+        self.assertEqual((kept, total), (4, 7))       # filter page + next, dishwasher page + next
+
+    def test_review_mode_builds_without_writing(self):
+        from tools.inspections import newprop
+        store.set("newprop_mode", "review")
+        store.set("newprop_since", "2026-11-01")
+        row = {"id": "NP2", "inspection_template": {"name": "D&S New Vacant Property Inspection"},
+               "property": {"id": "RC9", "address": "9 New Home Ct"}, "completed_date": "2026-11-20T10:00:00Z",
+               "inspection_status": "Completed"}
+        with mock.patch.object(newprop.rentcheck, "configured", return_value=True), \
+             mock.patch.object(newprop.rv, "configured", return_value=True), \
+             mock.patch.object(newprop.rentcheck, "list_inspections", return_value=[row]), \
+             mock.patch.object(newprop.rentcheck, "get", return_value={"data": {"sync_data": {"id": "unit-77"}}}), \
+             mock.patch.object(newprop, "unit_for", return_value=("50", "77", "9 New Home Ct")), \
+             mock.patch.object(newprop, "find_pdf", return_value=None), \
+             mock.patch.object(newprop, "answers", return_value=[]), \
+             mock.patch.object(newprop, "extract", return_value=self.EXTRACTED), \
+             mock.patch.object(newprop, "unit_fields", return_value=self.CURRENT), \
+             mock.patch.object(newprop, "unit_appliances", return_value=[]), \
+             mock.patch.object(newprop.rv, "_send") as send:
+            out = newprop.run()
+        send.assert_not_called()
+        self.assertEqual(out["built"], 1, out)
+        rev = store.newprop_for("NP2")
+        self.assertEqual(rev["status"], "pending")
+        self.assertEqual(rev["proposal"]["source"], "answers")
 
 
 class ChatTests(unittest.TestCase):

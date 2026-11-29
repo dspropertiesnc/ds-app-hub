@@ -29,6 +29,10 @@ EXTRA_TOOLS = [
      "description": "Cancel a pending move-in exception by its id. Requires confirm=true.",
      "inputSchema": {"type": "object", "required": ["id", "confirm"], "properties": {
          "id": {"type": "integer"}, "confirm": {"type": "boolean"}}}},
+    {"name": "new_property_reviews",
+     "description": "New-property inspections (D&S New Vacant / New Occupied) and the filter, water shutoff and "
+                    "appliance data read from them for Rentvine: what's waiting for review and what was entered.",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "move_in_status",
      "description": "How move-in inspections are handled (the hub creates them in RentCheck: off/preview/live), "
                     "the template, and the move-in inspections the hub has created.",
@@ -59,6 +63,11 @@ def _call(name, args, author):
         store.update_movein_override(args["id"], "cancelled", detail="Cancelled from the chat")
         store.log("movein", "Cancelled move-in exception %s" % args["id"])
         return {"ok": True}
+    if name == "new_property_reviews":
+        from . import newprop
+        return {"mode": newprop.mode(), "reviews": [
+            {k: r.get(k) for k in ("address", "template", "completed", "status", "detail", "proposal", "applied")}
+            for r in store.newprops(limit=15)]}
     if name == "move_in_status":
         return movein.status()
     if name == "upcoming_move_ins":
