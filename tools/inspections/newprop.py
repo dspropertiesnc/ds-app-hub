@@ -280,25 +280,120 @@ def _type_id(name):
 
 
 # ---------- the proposal ----------
+_STOP = {"the", "in", "of", "a", "an", "on", "at", "from", "by", "near", "to", "for", "and", "house", "home",
+         "unit", "located", "is", "it", "across"}
+_SYN = {"stairs": "stair", "stairwell": "stair", "stairway": "stair", "staircase": "stair", "master": "primary",
+        "hall": "hallway", "closet": "closet", "upstairs": "upstairs", "2nd": "second", "1st": "first"}
+
+
+def _words(text):
+    out = set()
+    for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
+        if w in _STOP:
+            continue
+        w = _SYN.get(w, w)
+        if len(w) > 4 and w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]
+        out.add(w)
+    return out
+
+
+def similar_text(a, b, threshold=0.6):
+    """Same place described differently ("Stairwell" / "Above stairs")? Overlap of the meaningful words,
+    relative to the shorter description."""
+    wa, wb = _words(a), _words(b)
+    if not wa or not wb:
+        return False
+    return len(wa & wb) / float(min(len(wa), len(wb))) >= threshold
+
+
+def _dims(size):
+    """'20x20x1' -> ('20', '20', '1'); '20 x 20' -> ('20', '20', '')."""
+    nums = re.findall(r"\d+(?:\.\d+)?", size or "")
+    return (nums + ["", "", ""])[:3] if len(nums) >= 2 else None
+
+
+def same_size(a, b):
+    da, db = _dims(a), _dims(b)
+    if not da or not db:
+        return _norm(a) == _norm(b)
+    return sorted(da[:2]) == sorted(db[:2]) and (not da[2] or not db[2] or da[2] == db[2])
+
+
+def _field_item(name, cur, new, size=False):
+    cur = cur or ""
+    if not new:
+        return None
+    if not cur.strip():
+        action = "set"
+    elif (same_size(cur, new) if size else (_norm(cur) == _norm(new) or similar_text(cur, new))):
+        action = "same"
+    else:
+        action = "replace"
+    return {"field": name, "current": cur, "proposed": new, "action": action}
+
+
+def _match_filters(found, current):
+    """Pair each filter from the report with the Rentvine slot that describes the same filter (same size or
+    same place), whatever order staff entered them in. Unpaired filters go into empty slots, known sizes first.
+    Returns {slot number: filter}."""
+    slots = {i: {"size": current.get("Filter %d Size" % i, ""), "location": current.get("Filter %d Location" % i, "")}
+             for i in (1, 2, 3)}
+    pairs, free = {}, [i for i in (1, 2, 3)]
+    scored = []
+    for fi, f in enumerate(found):
+        for i, sl in slots.items():
+            if not (sl["size"] or sl["location"]):
+                continue
+            score = 0
+            if f.get("size") and sl["size"] and same_size(f["size"], sl["size"]):
+                score += 2
+            if f.get("location") and sl["location"] and similar_text(f["location"], sl["location"]):
+                score += 2
+            if score:
+                scored.append((-score, fi, i))
+    used_f = set()
+    for _, fi, i in sorted(scored):
+        if fi in used_f or i not in free:
+            continue
+        pairs[i] = found[fi]
+        used_f.add(fi)
+        free.remove(i)
+    rest = sorted([f for fi, f in enumerate(found) if fi not in used_f], key=lambda f: not f.get("size"))
+    empty = [i for i in free if not (slots[i]["size"] or slots[i]["location"])]
+    for f, i in zip(rest, empty):
+        pairs[i] = f
+    leftover = rest[len(empty):]
+    return pairs, leftover
+
+
 def propose(extracted, current_fields, current_appliances):
     """Field and appliance changes for review. Each item has an action: set (Rentvine is blank), replace
     (Rentvine has something else), same (already matches), create / update (appliances)."""
-    want = {}
-    for i, f in enumerate((extracted.get("filters") or [])[:3], 1):
-        if f.get("size"):
-            want["Filter %d Size" % i] = f["size"].strip()
-        if f.get("location"):
-            want["Filter %d Location" % i] = f["location"].strip()
-    if (extracted.get("water_shutoff") or "").strip():
-        want["Water Shutoff Location"] = extracted["water_shutoff"].strip()
+    cur = {k: (v[2] if isinstance(v, (tuple, list)) else v) or "" for k, v in current_fields.items()}
+    found = [{"size": (f.get("size") or "").strip(), "location": (f.get("location") or "").strip()}
+             for f in (extracted.get("filters") or []) if (f.get("size") or f.get("location"))]
+    pairs, leftover = _match_filters(found, cur)
     fields = []
-    for name in FIELDS:
-        if name not in want:
+    for i in (1, 2, 3):
+        f = pairs.get(i)
+        if not f:
             continue
-        cur = (current_fields.get(name) or (None, None, ""))[2] or ""
-        action = "same" if _norm(cur) == _norm(want[name]) else ("set" if not cur.strip() else "replace")
-        fields.append({"field": name, "current": cur, "proposed": want[name], "action": action,
-                       "available": name in current_fields})
+        for kind in ("Size", "Location"):
+            name = "Filter %d %s" % (i, kind)
+            item = _field_item(name, cur.get(name, ""), f[kind.lower()], size=(kind == "Size"))
+            if item:
+                item["available"] = name in current_fields
+                fields.append(item)
+    shut = (extracted.get("water_shutoff") or "").strip()
+    item = _field_item("Water Shutoff Location", cur.get("Water Shutoff Location", ""), shut)
+    if item:
+        item["available"] = "Water Shutoff Location" in current_fields
+        fields.append(item)
+    notes = extracted.get("notes") or ""
+    if leftover:
+        notes = (notes + " " if notes else "") + "More than 3 filters in the report; not placed: %s." % "; ".join(
+            " ".join(x for x in (f["size"], f["location"]) if x) for f in leftover)
     apps, used = [], set()
     for a in extracted.get("appliances") or []:
         tid = _type_id(a.get("type"))
@@ -322,7 +417,7 @@ def propose(extracted, current_fields, current_appliances):
         else:
             item["action"] = "create"
         apps.append(item)
-    return {"fields": fields, "appliances": apps, "notes": extracted.get("notes") or ""}
+    return {"fields": fields, "appliances": apps, "notes": notes}
 
 
 # ---------- applying ----------
