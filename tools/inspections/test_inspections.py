@@ -254,6 +254,10 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(r["due"].isoformat(), "2027-02-15")
         self.assertIn("6 months", r["reason"])
 
+    def test_never_inspected_old_lease(self):
+        r = self.nd("2020-03-01", "", True, [], "2026-11-29")
+        self.assertEqual((r["due"].isoformat(), r["status"], r.get("never")), ("2026-11-29", "overdue", True))
+
     def test_annual_commercial(self):
         r = self.nd("2025-07-01", "2030-06-30", False, ["2026-01-15"], "2026-11-29", annual=True)
         self.assertEqual((r["due"].isoformat(), r["status"]), ("2027-01-15", "ok"))

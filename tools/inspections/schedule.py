@@ -7,8 +7,10 @@ Cadence (John, Nov 29 2026):
   - 1560 NC Hwy 68 (commercial): once a year. Other once-a-year properties: INSPECTIONS_ANNUAL (comma-
     separated address fragments).
 
-"Last inspection" counts agent-conducted RentCheck reports only (walkthroughs, new occupied, etc.), taken
-from the report PDFs RentCheck syncs into Rentvine. Tenant move-in/move-out reports don't count.
+"Last inspection" counts agent-conducted RentCheck inspections only (walkthroughs, new occupied, etc.), read
+from RentCheck itself (full history) plus the report PDFs synced into Rentvine. Tenant move-in/move-out
+reports don't count. A whole-house report (no unit in the address) counts for every unit/room at that address
+unless the unit has its own reports.
 
 Each row also carries what the team needs when scheduling: tenants and their contact info, pets on the
 lease (type, name, weight), the number of people on the lease, and lease dates.
@@ -68,6 +70,9 @@ def next_due(lease_start, lease_end, month_to_month, inspections, today=None, an
         base = last or lease_start
         if not base:
             return {"due": None, "reason": "No lease start date", "status": "ok", "checkpoints": []}
+        if not last and lease_start + datetime.timedelta(days=90) < today - datetime.timedelta(days=60):
+            return {"due": today, "reason": "No inspection on record", "status": "overdue",
+                    "checkpoints": [], "never": True}
         if last:
             due, reason = _add_months(base, months), "%d months after the last inspection" % months
         else:
@@ -160,7 +165,21 @@ def build(progress=None):
         p = f["parsed"]
         if not p["final"] or p["tenant_conducted"] or not p["date"]:
             continue
-        hist.setdefault(norm_address(p["address"]), []).append((p["date"], p["template"]))
+        hist.setdefault(norm_address(p["address"]), set()).add((p["date"], p["template"]))
+    try:
+        from . import rentcheck
+        if rentcheck.configured():
+            if progress:
+                progress("Reading RentCheck history")
+            for row in rentcheck.list_inspections(page_size=100, max_pages=30):
+                sm = rentcheck.summary(row)
+                date = (sm.get("approved") or sm.get("completed") or "")[:10]
+                if not date or rules.is_tenant_conducted(sm.get("template")) or not sm.get("address"):
+                    continue
+                key = norm_address("%s %s" % (sm["address"], sm.get("unit") or ""))
+                hist.setdefault(key, set()).add((date, sm.get("template") or "Inspection"))
+    except Exception as e:
+        store.log("schedule", "RentCheck history unavailable, using Rentvine reports only: %s" % e, ok=False)
     if progress:
         progress("Reading leases")
     leases = _current_leases()
@@ -172,8 +191,10 @@ def build(progress=None):
         label = _unit_label(unit, prop)
         key = norm_address(label)
         street = norm_address(unit.get("address") or prop.get("address") or "")
-        insp = sorted(set(hist.get(key, []) + ([] if key == street else
-                                                [h for h in hist.get(street, []) if not _is_multi(prop)])))
+        own = set(hist.get(key, set()))
+        if not own and key != street:
+            own = set(hist.get(street, set()))      # whole-house reports cover rooms/units without their own
+        insp = sorted(_dedupe(own))
         dates = [_d(x[0]) for x in insp if _d(x[0])]
         start, end = _d(lease.get("startDate")), _d(lease.get("endDate"))
         mtm = str(lease.get("isMonthToMonth")) == "1" or (end is not None and end < today)
@@ -195,6 +216,7 @@ def build(progress=None):
             "last": {"date": insp[-1][0], "template": insp[-1][1]} if insp else None,
             "inspections": [{"date": d, "template": t} for d, t in insp[-6:]],
             "due": due["due"].isoformat() if due["due"] else "", "reason": due["reason"], "status": due["status"],
+            "never": bool(due.get("never")),
             "tenants": tenants, "pets": pets, "occupants": occupants,
             "occupant_count": len(people) + len(occupants),
         })
@@ -208,8 +230,13 @@ def build(progress=None):
     return {"units": len(rows), "counts": result["counts"]}
 
 
-def _is_multi(prop):
-    return str(prop.get("isMultiUnit")) == "1"
+def _dedupe(items):
+    """Same inspection from RentCheck and from the Rentvine PDF: keep one per date."""
+    by_date = {}
+    for d, t in items:
+        if d not in by_date or len(t) > len(by_date[d]):
+            by_date[d] = t
+    return list(by_date.items())
 
 
 # ---------- cache ----------
