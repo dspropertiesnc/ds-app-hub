@@ -234,7 +234,7 @@ def unit_for(rc_property):
     m = re.match(r"unit-(\d+)$", sync)
     from .schedule import norm_address
     key = norm_address("%s %s" % (rc_property.get("address") or "", rc_property.get("address_2") or ""))
-    for it in rv._items(rv._get("/properties/units/export")):
+    for it in rv._items(rv._get("/properties/units/export", {"pageSize": 2000})):    # default page is 25 rows
         u, p = it.get("unit") or {}, it.get("property") or {}
         if m and str(u.get("unitID")) == m.group(1):
             return str(p.get("propertyID") or u.get("propertyID")), str(u.get("unitID")), u.get("address")
