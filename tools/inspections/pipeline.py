@@ -243,6 +243,8 @@ def start_job(kind, fn):
         with _job_lock:
             _job["progress"] = msg
 
+    store.set("job_running", json.dumps({"kind": kind, "started": _job["started"]}))
+
     def runner():
         try:
             res = fn(progress)
@@ -254,9 +256,36 @@ def start_job(kind, fn):
                 _job.update(error=str(e), done=True, progress="Failed")
                 _save_job()
             store.log(kind, "%s failed: %s" % (kind, e), ok=False)
+        finally:
+            store.set("job_running", "")
 
     threading.Thread(target=runner, daemon=True).start()
     return True
+
+
+def resume_interrupted_job(max_age_minutes=60):
+    """The web worker restarts itself every ~60 requests (and on each deploy), which kills a background job
+    mid-way. On the next start, pick a schedule refresh back up. Sharing jobs aren't resumed: a person started
+    them and can see they stopped."""
+    try:
+        saved = json.loads(store.get("job_running") or "null")
+    except ValueError:
+        saved = None
+    if not saved or saved.get("kind") != "schedule":
+        return False
+    with _job_lock:
+        if not _job["done"]:
+            return False
+    try:
+        started = datetime.datetime.fromisoformat(str(saved.get("started", "")).rstrip("Z"))
+    except ValueError:
+        started = None
+    store.set("job_running", "")
+    if not started or (datetime.datetime.utcnow() - started).total_seconds() > max_age_minutes * 60:
+        return False
+    from . import schedule
+    store.log("schedule", "Restarted the schedule refresh (the web worker restarted while it was running)")
+    return start_job("schedule", lambda progress: schedule.build(progress=progress))
 
 
 # ---------- hourly scheduler ----------
@@ -282,7 +311,11 @@ def start_scheduler():
     _sched_started = True
 
     def loop():
-        time.sleep(60)
+        time.sleep(20)
+        try:
+            resume_interrupted_job()
+        except Exception:
+            pass
         while True:
             try:
                 _refresh_schedule_if_stale()
