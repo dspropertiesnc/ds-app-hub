@@ -364,7 +364,8 @@ class MoveInTests(unittest.TestCase):
         post = calls[0][2]
         self.assertEqual(post["trigger_type"], "lease-start")
         self.assertEqual(post["creation_date"], {"unit": "days", "value": 0, "condition": "after", "due_date_after_days": 5})
-        self.assertEqual(post["assignment_type"], {"type": "residents", "resident_type": "current"})
+        self.assertEqual(post["assignment_type"], {"type": "residents", "resident_type": "future"})
+        self.assertFalse(post["fast_track"])
         self.assertEqual(calls[1], ("PUT", "/v1/automations/auto1", {"active": True}))
 
     def test_refuses_duplicate_automation(self):
