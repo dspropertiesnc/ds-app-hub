@@ -180,6 +180,16 @@ class PipelineTests(unittest.TestCase):
             store.set("share_path", "")
 
 
+class RentvineWriteTests(unittest.TestCase):
+    def test_share_retries_429(self):
+        from tools.inspections import rv
+        answers = [(429, ""), (429, ""), (200, {"ok": 1})]
+        with mock.patch.object(rv, "_send", side_effect=lambda *a, **k: answers.pop(0)) as snd, \
+             mock.patch.object(rv.time, "sleep"):
+            self.assertEqual(rv.set_sharing(909, True, False, path="POST /files/attachments/{id}"), {"ok": 1})
+        self.assertEqual(snd.call_count, 3)
+
+
 class RentCheckAuthTests(unittest.TestCase):
     def test_login_then_bearer_and_relogin_on_401(self):
         import base64, time as _t, urllib.error
@@ -326,6 +336,15 @@ class AppTests(unittest.TestCase):
                                                    "kind": "unauthorized_pet", "text": "Cat in back bedroom"})
         self.assertEqual(r.get_json()["notes"][0]["label"], "Unauthorized pet")
         self.assertEqual(c.post("/inspections/api/contact/text", json={"phones": ["3365550101"], "body": "hi"}).status_code, 400)
+        r = c.post("/inspections/api/schedule/skip", json={"address": "1813 Willora St", "reason": "Being sold"})
+        self.assertEqual(r.get_json()["skipped"][0]["reason"], "Being sold")
+        from tools.inspections import schedule as sc
+        self.assertTrue(sc.is_skipped("1813 Willora St, A"))
+        self.assertTrue(sc.is_skipped("1813 Willora Street"))
+        self.assertFalse(sc.is_skipped("1815 Willora St"))
+        self.assertFalse(sc.is_skipped("18130 Willora St"))
+        c.post("/inspections/api/schedule/skip", json={"address": "1813 Willora St", "undo": True})
+        self.assertFalse(sc.is_skipped("1813 Willora St"))
 
 
 if __name__ == "__main__":

@@ -163,3 +163,25 @@ def notes_by_lease():
             d["label"] = NOTE_KINDS.get(d["kind"], "Note")
             out.setdefault(d["lease_id"], []).append(d)
     return out
+
+
+# ---------- units taken off the inspection schedule (e.g. being sold) ----------
+def schedule_skips():
+    try:
+        return json.loads(get("schedule_skip") or "[]")
+    except ValueError:
+        return []
+
+
+def skip_unit(address, reason="", author=""):
+    items = [x for x in schedule_skips() if x["address"].lower() != address.lower()]
+    items.append({"address": address, "reason": reason.strip()[:200], "author": (author or "").strip()[:80],
+                  "ts": _now()})
+    set("schedule_skip", json.dumps(items))
+    log("schedule", "Took %s off the inspection schedule%s" % (address, (": " + reason.strip()) if reason else ""))
+
+
+def unskip_unit(address):
+    items = [x for x in schedule_skips() if x["address"].lower() != address.lower()]
+    set("schedule_skip", json.dumps(items))
+    log("schedule", "Put %s back on the inspection schedule" % address)

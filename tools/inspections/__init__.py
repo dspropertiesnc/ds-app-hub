@@ -182,8 +182,13 @@ def schedule_page():
 def api_schedule():
     data = schedule.load() or {"rows": [], "built": None, "counts": {}}
     notes = store.notes_by_lease()
-    for r in data.get("rows", []):
+    skips = store.schedule_skips()
+    rows = [r for r in data.get("rows", []) if not schedule.is_skipped(r["address"], skips)]
+    for r in rows:
         r["notes"] = notes.get(r["lease_id"], [])
+    data["rows"] = rows
+    data["counts"] = {k: sum(1 for r in rows if r["status"] == k) for k in ("overdue", "soon", "ok", "done")}
+    data["skipped"] = skips
     data["can_text"] = contact.quo_configured()
     data["can_email"] = contact.email_configured()
     data["note_kinds"] = store.NOTE_KINDS
@@ -195,6 +200,19 @@ def api_schedule():
 def api_schedule_refresh():
     ok = pipeline.start_job("schedule", lambda progress: schedule.build(progress=progress))
     return jsonify({"started": ok}), (200 if ok else 409)
+
+
+@bp.route("/api/schedule/skip", methods=["POST"])
+def api_schedule_skip():
+    d = request.get_json(silent=True) or {}
+    addr = (d.get("address") or "").strip()
+    if not addr:
+        return _err("address is required")
+    if d.get("undo"):
+        store.unskip_unit(addr)
+    else:
+        store.skip_unit(addr, d.get("reason") or "", d.get("author") or "")
+    return jsonify({"ok": True, "skipped": store.schedule_skips()})
 
 
 @bp.route("/api/notes", methods=["POST"])

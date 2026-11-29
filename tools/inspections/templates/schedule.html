@@ -46,10 +46,12 @@
   <span class="chip" data-f="all">All</span>
   <input type="search" id="q" placeholder="Search address or tenant">
   <span style="flex:1"></span>
+  <a href="#" id="hiddenLink" class="muted" style="font-size:13px"></a>
   <span class="muted" id="built"></span>
   <button class="sec" id="refresh">Refresh from Rentvine</button>
 </div>
 <div class="msg" id="job"></div>
+<div id="hiddenBox" style="display:none;margin-bottom:12px"></div>
 
 <table>
   <thead><tr><th style="width:92px">Status</th><th>Address</th><th style="width:150px">Last inspection</th><th style="width:170px">Next due</th><th>Tenants</th><th style="width:110px">Pets</th><th style="width:80px">Occupants</th></tr></thead>
@@ -85,8 +87,18 @@ function petsCell(r){
   return r.pets.map(p => `<span class="pet">${esc(p.type)}</span>`).join(", ");
 }
 
+function renderHidden(){
+  const sk = DATA.skipped || [];
+  $("#hiddenLink").textContent = sk.length ? `Taken off (${sk.length})` : "";
+  $("#hiddenBox").innerHTML = sk.length ? `<table><thead><tr><th>Taken off the schedule</th><th>Reason</th><th>When</th><th></th></tr></thead><tbody>` +
+    sk.map((x,i) => `<tr><td>${esc(x.address)}</td><td>${esc(x.reason)}</td><td>${fd(x.ts)}${x.author ? " · " + esc(x.author) : ""}</td><td><button class="sec" data-undo="${i}">Put back</button></td></tr>`).join("") + `</tbody></table>` : "";
+  document.querySelectorAll("[data-undo]").forEach(b => b.onclick = async () => { await api("schedule/skip", {address: sk[+b.dataset.undo].address, undo: true}); load(); });
+}
+$("#hiddenLink").onclick = e => { e.preventDefault(); const b = $("#hiddenBox"); b.style.display = b.style.display === "none" ? "block" : "none"; };
+
 function render(){
   if(!DATA) return;
+  renderHidden();
   $("#built").textContent = DATA.built ? "Updated " + new Date(DATA.built).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}) : "Not built yet";
   const c = DATA.counts || {};
   document.querySelector('[data-f="due"]').textContent = `Overdue + due soon (${(c.overdue||0)+(c.soon||0)})`;
@@ -147,6 +159,9 @@ function detail(r){
       <textarea id="ntext" placeholder="e.g. Saw a cat in the back bedroom; no cat on the lease" style="width:100%;min-height:54px;box-sizing:border-box;margin-top:6px"></textarea>
       <input type="text" id="nauthor" placeholder="Your name" style="width:100%;box-sizing:border-box;margin-top:6px">
       <div class="bar" style="margin:6px 0 0"><button class="sec" id="saveNote">Save note</button></div>
+      <h3 style="margin-top:14px">Take off the schedule</h3>
+      <input type="text" id="skipReason" placeholder="Reason, e.g. being sold" style="width:100%;box-sizing:border-box">
+      <div class="bar" style="margin:6px 0 0"><button class="sec" id="skipBtn">Remove from schedule</button></div>
     </div>
   </div></td></tr>`;
 }
@@ -167,6 +182,11 @@ function wireDetail(r){
   if(t && !t.disabled) ask(t, "the text", () => api("contact/text", {lease_id: r.lease_id, phones: people.map(p => p.phone), body: $("#body").value}));
   if(m && !m.disabled) ask(m, "the email", () => api("contact/email", {lease_id: r.lease_id, emails: people.map(p => p.email), subject: $("#subj").value, body: $("#body").value}));
   document.querySelectorAll(".detail input,.detail textarea,.detail select").forEach(el => el.onclick = e => e.stopPropagation());
+  $("#skipBtn").onclick = async e => {
+    e.stopPropagation();
+    try{ await api("schedule/skip", {address: r.address, reason: $("#skipReason").value, author: $("#nauthor").value}); openId = null; load(); }
+    catch(err){ alert(err.message); }
+  };
   $("#saveNote").onclick = async e => {
     e.stopPropagation();
     const text = $("#ntext").value.trim(); if(!text) return;
