@@ -1,96 +1,276 @@
-"""Move-in inspections: a RentCheck automation sends the tenant's move-in inspection on the lease start date,
-due 5 days later. Exceptions (e.g. 1401 Pebble Dr: lease starts 12/01 but they move in 01/01, so the
-inspection is due 01/05) are stored here and pushed onto the inspection once RentCheck creates it.
+"""Move-in inspections: the tenant's move-in inspection goes out on the lease start date, due 5 days after the
+move-in date, full detail. Exceptions (e.g. 1401 Pebble Dr: lease starts 12/01 but they move in 01/01, so the
+inspection goes out 01/01 and is due 01/05) are stored here and used when the inspection is created, or pushed
+onto it if it already exists.
 
-RentCheck API (Automations): POST /v1/automations creates an automation in the deactivated state; a PUT with
-{"active": true} turns it on. Trigger "lease-start"; creation_date {unit: days, value: 0, condition: after,
-due_date_after_days: 5}; assigned to the incoming ("future") residents; every unit; full detail.
-Walkthroughs (RentCheck's built-in Post Move-In / Pre-Renewal automations) were set on 11/29 to 90 days after
-lease start and 90 days before lease end, Fast-Track on; every other inspection type stays full detail.
+Why the hub creates them: RentCheck's plan allows 2 automations, and both are used by the walkthroughs (Post
+Move-In: 90 days after lease start; Pre-Renewal: 90 days before lease end; set 11/29, Fast-Track on). A third
+automation is refused with "Upgrade to access additional inspection automations." So every hour the hub reads
+Rentvine for leases starting in the next few days (or the last few, as a catch-up), keeps the real move-ins
+(renewals keep their old move-in date and are skipped), and creates the inspection with POST /v2/inspections:
+D&S Move-in template, invite on the lease start date, assigned to the lease's residents (falling back to the
+tenants' emails from Rentvine when RentCheck hasn't synced them yet), Fast-Track off.
+
+Modes (setting movein_mode): off, preview (list what it would create, create nothing), live.
 Due dates can only be changed while the inspection is Scheduled or In Progress (PUT /v1/inspections/{id}).
 """
 import os, re, json, datetime
 from . import rentcheck, store
 
 DUE_DAYS = int(os.getenv("MOVEIN_DUE_DAYS", "5"))
-AUTOMATION_NAME = "D&S Move-in (sent on lease start, due in %d days)" % DUE_DAYS
+LOOKAHEAD_DAYS = int(os.getenv("MOVEIN_LOOKAHEAD_DAYS", "3"))    # create this many days before the lease starts
+CATCHUP_DAYS = int(os.getenv("MOVEIN_CATCHUP_DAYS", "5"))        # and still create one this many days after
+RENEWAL_GAP_DAYS = 30        # a move-in date this long before the lease start means a renewal, not a move-in
 OPEN_STATUSES = ("Scheduled", "Not Started", "Started")
+TZ = "America/New_York"
 
 
 def _is_movein(name):
     t = re.sub(r"[^a-z]", "", (name or "").lower())
-    return "movein" in t
+    return "movein" in t and "post" not in t
 
 
-# ---------- the automation ----------
+def _d(s):
+    try:
+        return datetime.date.fromisoformat(str(s)[:10]) if s and not str(s).startswith("0000") else None
+    except (TypeError, ValueError):
+        return None
+
+
+
+def mode():
+    m = store.get("movein_mode")
+    return m if m in ("off", "preview", "live") else "preview"
+
+
+# ---------- RentCheck lookups ----------
 def automations():
     rows = rentcheck._list(rentcheck.get("/v1/automations"), "automations")
     return [r for r in rows if isinstance(r, dict)]
 
 
-def movein_automation():
-    """The automation that sends move-in inspections, if one exists."""
-    for a in automations():
-        tmpl = (a.get("inspection_template") or {}).get("name") or ""
-        if _is_movein(tmpl) and a.get("trigger_type") in ("lease-start", "tenant-move-in"):
-            return a
+def movein_template():
+    """The D&S move-in template (id, name). Cached in settings after the first lookup."""
+    cached = store.get("movein_template")
+    if cached:
+        try:
+            t = json.loads(cached)
+            if t.get("id"):
+                return t
+        except ValueError:
+            pass
+    found = []
+    try:
+        for t in rentcheck._list(rentcheck.get("/v1/inspection-templates"), "templates"):
+            if isinstance(t, dict) and _is_movein(t.get("name")) and t.get("is_published") is not False:
+                found.append({"id": t.get("id"), "name": t.get("name") or ""})
+    except Exception:
+        found = []
+    if not found:      # older accounts: learn it from recent move-in inspections
+        for row in rentcheck.list_inspections(statuses=None, page_size=100, max_pages=5):
+            t = row.get("inspection_template") or {}
+            if t.get("id") and _is_movein(t.get("name")):
+                found.append({"id": t["id"], "name": t.get("name") or ""})
+    if not found:
+        return None
+    best = sorted(found, key=lambda t: (not t["name"].lower().startswith("d&s"), t["name"]))[0]
+    store.set("movein_template", json.dumps(best))
+    return best
+
+
+def rc_property(unit_id, address):
+    """The RentCheck unit for a Rentvine unit: matched on RentCheck's Rentvine sync id ("unit-125"), or the
+    address when the sync id isn't there."""
+    from .schedule import norm_address
+    rows = rentcheck._list(rentcheck.get("/v3/properties/units", {"search": address}), "units")
+    want = "unit-%s" % unit_id
+    for r in rows:
+        if str((r.get("sync_data") or {}).get("id") or "") == want:
+            return r
+    key = norm_address(address)
+    same = [r for r in rows if norm_address("%s %s" % (r.get("address") or "", r.get("address_2") or "")) == key
+            or norm_address(r.get("address")) == key]
+    return same[0] if len(same) == 1 else None
+
+
+def existing_movein(rc_property_id, address, since):
+    """A move-in inspection already on this unit: any open one, or one due/completed since `since`."""
+    for r in rentcheck.list_inspections(statuses=None, search=address, page_size=25, max_pages=1):
+        if str((r.get("property") or {}).get("id") or "") != str(rc_property_id):
+            continue
+        if not _is_movein((r.get("inspection_template") or {}).get("name")):
+            continue
+        status = r.get("inspection_status") or ""
+        when = _d(r.get("completed_date")) or _d(r.get("effective_due_date"))
+        if status in OPEN_STATUSES or (when and when >= since):
+            return {"id": r.get("id"), "status": status, "due": str(r.get("effective_due_date") or "")[:10]}
     return None
 
 
-def movein_template():
-    """The D&S move-in template (id, name), found from recent move-in inspections."""
-    seen = {}
-    for row in rentcheck.list_inspections(statuses=None, page_size=100, max_pages=5):
-        t = row.get("inspection_template") or {}
-        if t.get("id") and _is_movein(t.get("name")):
-            seen[t["id"]] = t.get("name")
-    if not seen:
-        return None
-    best = sorted(seen.items(), key=lambda kv: (not kv[1].lower().startswith("d&s"), kv[1]))[0]
-    return {"id": best[0], "name": best[1]}
+# ---------- planning ----------
+def _matching_override(address, overrides):
+    from .schedule import norm_address
+    key = norm_address(address)
+    for o in overrides:
+        k = norm_address(o["address"])
+        if k == key or key.startswith(k + " ") or k.startswith(key + " "):
+            return o
+    return None
 
 
-def status():
-    out = {"automation": None, "template": None, "error": None}
-    try:
-        a = movein_automation()
-        if a:
-            cd = a.get("creation_date") or {}
-            out["automation"] = {"id": a.get("id"), "name": a.get("name"), "active": str(a.get("active")) == "True"
-                                 or a.get("active") is True, "trigger": a.get("trigger_type"),
-                                 "template": (a.get("inspection_template") or {}).get("name"),
-                                 "when": "%s %s %s" % (cd.get("value"), cd.get("unit"), cd.get("condition")),
-                                 "due_days": cd.get("due_date_after_days")}
-    except Exception as e:
-        out["error"] = str(e)
+def plan(today=None, leases=None):
+    """Every new move-in starting soon (or just started), with the dates the inspection would get and whether
+    it still needs creating. Reads Rentvine leases, then RentCheck for each candidate."""
+    from . import schedule
+    today = today or datetime.date.today()
+    lo, hi = today - datetime.timedelta(days=CATCHUP_DAYS), today + datetime.timedelta(days=LOOKAHEAD_DAYS)
+    overrides = store.movein_overrides(status="pending")
+    skips = store.schedule_skips()
+    out = []
+    for L in (leases if leases is not None else schedule._current_leases()):
+        lease, unit, prop = L["lease"], L["unit"], L["property"]
+        start, move_in = _d(lease.get("startDate")), _d(lease.get("moveInDate"))
+        if not start or not (lo <= start <= hi):
+            continue
+        address = schedule._unit_label(unit, prop)
+        row = {"lease_id": str(lease.get("leaseID") or ""), "unit_id": str(unit.get("unitID") or lease.get("unitID")
+                                                                            or ""),
+               "address": address, "start": start.isoformat(), "move_in": move_in.isoformat() if move_in else "",
+               "lease_status": {"1": "pending", "2": "active"}.get(str(lease.get("primaryLeaseStatusID")), ""),
+               "action": "create", "reason": "", "tenants": [], "override_id": None}
+        if move_in and move_in < start - datetime.timedelta(days=RENEWAL_GAP_DAYS):
+            continue                                  # renewal: same tenant, no move-in inspection
+        if schedule.SKIP_UNITS.search(address) or schedule.SKIP_UNITS.search(unit.get("name") or ""):
+            continue                                  # rooms for rent aren't inspected
+        if any(a in address.lower() for a in schedule.ANNUAL) or schedule.is_skipped(address, skips):
+            continue
+        done = store.movein_created_for(row["lease_id"])
+        o = _matching_override(address, overrides)
+        invite = _d(o["invite_date"]) if o and o.get("invite_date") else start
+        due = _d(o["due_date"]) if o else max(start, move_in or start) + datetime.timedelta(days=DUE_DAYS)
+        if not o and due < today + datetime.timedelta(days=2):
+            due = today + datetime.timedelta(days=2)  # catch-up: give them at least 2 days
+        row.update({"invite": invite.isoformat(), "due": due.isoformat(), "override_id": o["id"] if o else None,
+                    "override_note": (o or {}).get("note") or ""})
+        if done and done.get("status") == "created":
+            row.update(action="created", inspection_id=done.get("inspection_id"),
+                       reason="Created %s" % (done.get("ts") or "")[:10])
+            out.append(row)
+            continue
+        try:
+            tenants, _, _ = schedule._lease_detail(row["lease_id"])
+            row["tenants"] = [{"name": t["name"], "email": t["email"]} for t in tenants if not t.get("cosigner")]
+        except Exception as e:
+            row["reason"] = "Couldn't read the tenants: %s" % e
+        try:
+            rc = rc_property(row["unit_id"], address)
+            if not rc:
+                row.update(action="skip", reason="No matching unit in RentCheck yet (it syncs from Rentvine)")
+            else:
+                row["rc_property_id"] = rc.get("id")
+                have = existing_movein(rc["id"], address, start - datetime.timedelta(days=30))
+                if have:
+                    row.update(action="exists", inspection_id=have["id"],
+                               reason="RentCheck already has a move-in (%s, due %s)" % (have["status"], have["due"]))
+        except Exception as e:
+            row.update(action="skip", reason="RentCheck lookup failed: %s" % e)
+        out.append(row)
+    out.sort(key=lambda r: (r["start"], r["address"]))
     return out
 
 
-def create_automation():
-    """Create and switch on the move-in automation. Refuses if one already exists."""
-    if movein_automation():
-        raise RuntimeError("A move-in automation already exists in RentCheck.")
-    tmpl = movein_template()
-    if not tmpl:
-        raise RuntimeError("Couldn't find the move-in template in RentCheck.")
-    body = {"name": AUTOMATION_NAME, "selection_type": {"type": "all_units"},
-            "inspection_template_id": tmpl["id"],
-            "creation_date": {"unit": "days", "value": 0, "condition": "after", "due_date_after_days": DUE_DAYS},
-            "trigger_type": "lease-start",
-            # "future" = the incoming residents of the new lease. "current" would be the outgoing tenant on a
-            # turnover, or nobody on a vacant unit. Move-ins are full detail (no fast-track).
-            "assignment_type": {"type": "residents", "resident_type": "future"},
-            "fast_track": False,
-            "recurrence": {"frequency": "does_not_repeat"}}
-    created = rentcheck._data(rentcheck.request("POST", "/v1/automations", body)) or {}
-    aid = created.get("id")
-    if not aid:
-        raise RuntimeError("RentCheck didn't return the new automation.")
-    rentcheck.request("PUT", "/v1/automations/%s" % aid, {"active": True})
-    store.log("movein", "Created and turned on the RentCheck automation '%s' (template %s): move-in inspection "
-              "sent on the lease start date, due %d days later" % (AUTOMATION_NAME, tmpl["name"], DUE_DAYS),
-              ref=aid)
-    return {"id": aid, "template": tmpl}
+# ---------- creating ----------
+def _body(row, template_id, recipients):
+    today = datetime.date.today()
+    body = {"inspection_template_id": template_id, "property_ids": [row["rc_property_id"]],
+            "due_date": "%s 23:59:00" % row["due"], "user_timezone": TZ, "fast_track": False,
+            "recipients": recipients}
+    if _d(row["invite"]) and _d(row["invite"]) > today:
+        body["invite_date"] = "%s 09:00:00" % row["invite"]   # before that it goes out right away
+    return body
+
+
+def _post(body):
+    """POST /v2/inspections. Returns (inspection_id, error). Raises when the outcome is unknown (timeout, 5xx),
+    so a retry with other recipients can't double-create."""
+    try:
+        res = rentcheck._data(rentcheck.request("POST", "/v2/inspections", body)) or {}
+    except Exception as e:
+        if re.search(r"\b4\d\d\b", str(e)):        # RentCheck refused it: nothing was created
+            return None, str(e)
+        raise
+    ok = res.get("success") or []
+    if ok:
+        return (ok[0].get("inspection") or {}).get("id") or "?", None
+    errs = res.get("errors") or []
+    return None, "; ".join(str(e.get("reason") or e) for e in errs) or "RentCheck created nothing"
+
+
+def create(row, template=None):
+    """Create one move-in inspection from a plan() row."""
+    template = template or movein_template()
+    if not template:
+        raise RuntimeError("Couldn't find the D&S Move-in template in RentCheck.")
+    who = "future" if _d(row["start"]) > datetime.date.today() else "current"
+    insp, err = _post(_body(row, template["id"], {"type": "residents", "resident_type": who}))
+    sent_to = "the lease's residents"
+    if not insp:
+        emails = sorted({t["email"].strip().lower() for t in row.get("tenants") or [] if t.get("email")})
+        if not emails:
+            raise RuntimeError("%s (and no tenant emails in Rentvine to fall back on)" % err)
+        first_err = err
+        insp, err = _post(_body(row, template["id"], {"type": "emails", "emails": emails}))
+        sent_to = "%d tenant email%s from Rentvine" % (len(emails), "" if len(emails) == 1 else "s")
+        if not insp:
+            raise RuntimeError("%s / %s" % (first_err, err))
+    when = "on %s" % row["invite"] if _d(row["invite"]) > datetime.date.today() else "now"
+    store.record_movein(row["lease_id"], row["address"], row.get("unit_id"), row.get("rc_property_id"), insp,
+                        row["invite"], row["due"], sent_to, "created")
+    store.log("movein", "Created the move-in inspection for %s: goes to %s %s, due %s" % (
+        row["address"], sent_to, when, row["due"]), ref=insp)
+    if row.get("override_id"):
+        store.update_movein_override(row["override_id"], "applied", inspection_id=insp,
+                                     detail="Created with send %s, due %s" % (row["invite"], row["due"]))
+    return {"inspection_id": insp, "sent_to": sent_to, "when": when}
+
+
+def run(live=None, today=None):
+    """Hourly: plan, then create what's missing when the mode is live."""
+    m = mode()
+    if m == "off" and live is None:
+        return {"mode": m}
+    if not rentcheck.configured():
+        return {"mode": m, "skipped": "RentCheck isn't connected"}
+    live = (m == "live") if live is None else live
+    rows = plan(today=today)
+    todo = [r for r in rows if r["action"] == "create"]
+    made, failed = [], []
+    if live:
+        tmpl = movein_template() if todo else None
+        for r in todo:
+            try:
+                made.append(dict(r, **create(r, tmpl)))
+            except Exception as e:
+                failed.append(r["address"])
+                store.record_movein(r["lease_id"], r["address"], r.get("unit_id"), r.get("rc_property_id"), "",
+                                    r["invite"], r["due"], "", "failed", detail=str(e)[:300])
+                store.log("movein", "Couldn't create the move-in inspection for %s: %s" % (r["address"], e),
+                          ok=False, ref=r["lease_id"])
+    elif todo:
+        store.log("movein", "Preview: would create %d move-in inspection%s (%s)" % (
+            len(todo), "" if len(todo) == 1 else "s", ", ".join(r["address"] for r in todo)))
+    return {"mode": m, "live": live, "planned": rows, "created": len(made), "failed": failed}
+
+
+def status():
+    tmpl = None
+    try:
+        t = store.get("movein_template")
+        tmpl = json.loads(t) if t else None
+    except ValueError:
+        pass
+    return {"mode": mode(), "template": tmpl, "due_days": DUE_DAYS, "lookahead_days": LOOKAHEAD_DAYS,
+            "catchup_days": CATCHUP_DAYS, "created": store.movein_created(limit=30)}
 
 
 # ---------- exceptions (overrides) ----------

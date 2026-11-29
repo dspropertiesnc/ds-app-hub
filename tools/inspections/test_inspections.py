@@ -2,7 +2,7 @@
 
 Run: python -m unittest tools.inspections.test_inspections
 """
-import os, json, tempfile, unittest
+import datetime, os, json, tempfile, unittest
 from unittest import mock
 
 os.environ.setdefault("INSPECTIONS_DB", os.path.join(tempfile.mkdtemp(), "insp.db"))
@@ -349,31 +349,97 @@ class MoveInTests(unittest.TestCase):
         req.assert_not_called()
         self.assertEqual(o["status"], "pending")
 
-    def test_create_automation(self):
+    @staticmethod
+    def _lease(lid, uid, addr, start, move_in, name="", status="1"):
+        return {"lease": {"leaseID": lid, "unitID": uid, "startDate": start, "moveInDate": move_in,
+                          "primaryLeaseStatusID": status},
+                "unit": {"unitID": uid, "address": addr, "name": name}, "property": {"address": addr}}
+
+    def _plan(self, leases, today, existing=None):
         from tools.inspections import movein
-        calls = []
+
+        def fake_get(path, params=None, retries=2):
+            uid = {"77 New Tenant Way": "125", "12 Override Ct": "126"}.get(params.get("search"), "999")
+            return {"data": [{"id": "RC-" + uid, "address": params.get("search"), "sync_data": {"id": "unit-" + uid}}]}
+        tenants = [{"name": "Pat Doe", "email": "pat@x.com", "cosigner": False},
+                   {"name": "Co Signer", "email": "co@x.com", "cosigner": True}]
+        with mock.patch.object(movein.rentcheck, "get", side_effect=fake_get), \
+             mock.patch.object(movein.rentcheck, "list_inspections", return_value=existing or []), \
+             mock.patch("tools.inspections.schedule._lease_detail", return_value=(tenants, [], [])):
+            return movein.plan(today=today, leases=leases)
+
+    def test_plan_keeps_new_move_ins_only(self):
+        today = datetime.date(2026, 11, 29)
+        leases = [self._lease("222", "125", "77 New Tenant Way", "2026-12-01", "2026-12-01"),
+                  self._lease("94", "54", "1904 Hardie St", "2026-12-01", "2025-11-16", status="2"),   # renewal
+                  self._lease("300", "60", "1715 W Market St", "2026-12-01", "2026-12-01", name="Room 2"),
+                  self._lease("301", "61", "5 Later Dr", "2026-12-20", "2026-12-20")]
+        rows = self._plan(leases, today)
+        self.assertEqual([r["address"] for r in rows], ["77 New Tenant Way"])
+        r = rows[0]
+        self.assertEqual((r["action"], r["invite"], r["due"], r["rc_property_id"]),
+                         ("create", "2026-12-01", "2026-12-06", "RC-125"))
+        self.assertEqual([t["name"] for t in r["tenants"]], ["Pat Doe"])          # cosigners don't get it
+
+    def test_plan_skips_when_rentcheck_has_one(self):
+        today = datetime.date(2026, 11, 29)
+        existing = [{"id": "X1", "inspection_status": "Scheduled", "inspection_template": {"name": "D&S Move-in"},
+                     "property": {"id": "RC-125"}, "effective_due_date": "2026-12-06T15:00:00.000Z"}]
+        rows = self._plan([self._lease("222", "125", "77 New Tenant Way", "2026-12-01", "2026-12-01")], today, existing)
+        self.assertEqual(rows[0]["action"], "exists")
+
+    def test_plan_uses_exception_dates(self):
+        from tools.inspections import movein
+        today = datetime.date(2026, 11, 29)
+        with mock.patch.object(movein.rentcheck, "configured", return_value=True), \
+             mock.patch.object(movein.rentcheck, "list_inspections", return_value=[]):
+            movein.add_override("12 Override Ct", "2027-01-05", "2027-01-01", "Moving in 1/1")
+        rows = self._plan([self._lease("223", "126", "12 Override Ct", "2026-12-01", "2026-12-01")], today)
+        self.assertEqual((rows[0]["invite"], rows[0]["due"]), ("2027-01-01", "2027-01-05"))
+        self.assertTrue(rows[0]["override_id"])
+
+    def test_create_falls_back_to_tenant_emails(self):
+        from tools.inspections import movein
+        posts = []
 
         def fake_request(method, path, body=None, params=None, retries=2):
-            calls.append((method, path, body))
-            return {"data": {"id": "auto1"}} if method == "POST" else {"data": {}}
-        with mock.patch.object(movein, "automations", return_value=[]), \
-             mock.patch.object(movein, "movein_template", return_value={"id": "T1", "name": "D&S Move-in"}), \
-             mock.patch.object(movein.rentcheck, "request", side_effect=fake_request):
-            out = movein.create_automation()
-        self.assertEqual(out["id"], "auto1")
-        post = calls[0][2]
-        self.assertEqual(post["trigger_type"], "lease-start")
-        self.assertEqual(post["creation_date"], {"unit": "days", "value": 0, "condition": "after", "due_date_after_days": 5})
-        self.assertEqual(post["assignment_type"], {"type": "residents", "resident_type": "future"})
-        self.assertFalse(post["fast_track"])
-        self.assertEqual(calls[1], ("PUT", "/v1/automations/auto1", {"active": True}))
+            posts.append(body)
+            if len(posts) == 1:
+                raise RuntimeError('RentCheck error 400 on /v2/inspections: {"error":"No residents assigned to perform this inspection"}')
+            return {"data": {"success": [{"inspection": {"id": "NEW1"}}], "errors": [], "warnings": []}}
+        row = {"lease_id": "990", "unit_id": "125", "rc_property_id": "RC-125", "address": "88 Fallback Rd",
+               "start": "2099-12-01", "invite": "2099-12-01", "due": "2099-12-06", "override_id": None,
+               "tenants": [{"name": "Pat", "email": "Pat@X.com"}]}
+        with mock.patch.object(movein.rentcheck, "request", side_effect=fake_request):
+            out = movein.create(row, {"id": "T1", "name": "D&S Move-in"})
+        self.assertEqual(out["inspection_id"], "NEW1")
+        self.assertEqual(posts[0]["recipients"], {"type": "residents", "resident_type": "future"})
+        self.assertEqual(posts[1]["recipients"], {"type": "emails", "emails": ["pat@x.com"]})
+        for b in posts:
+            self.assertEqual((b["inspection_template_id"], b["property_ids"], b["fast_track"]), ("T1", ["RC-125"], False))
+            self.assertEqual((b["invite_date"], b["due_date"]), ("2099-12-01 09:00:00", "2099-12-06 23:59:00"))
+        self.assertEqual(store.movein_created_for("990")["status"], "created")
 
-    def test_refuses_duplicate_automation(self):
+    def test_create_unknown_failure_does_not_retry(self):
         from tools.inspections import movein
-        existing = [{"trigger_type": "lease-start", "inspection_template": {"name": "D&S Move-in"}}]
-        with mock.patch.object(movein, "automations", return_value=existing):
+        row = {"lease_id": "991", "unit_id": "1", "rc_property_id": "RC-1", "address": "1 Timeout Ln",
+               "start": "2099-12-01", "invite": "2099-12-01", "due": "2099-12-06", "tenants": [{"email": "a@x.com"}]}
+        with mock.patch.object(movein.rentcheck, "request", side_effect=RuntimeError("read timed out")) as req:
             with self.assertRaises(RuntimeError):
-                movein.create_automation()
+                movein.create(row, {"id": "T1", "name": "D&S Move-in"})
+        self.assertEqual(req.call_count, 1)
+
+    def test_preview_creates_nothing(self):
+        from tools.inspections import movein
+        store.set("movein_mode", "preview")
+        rows = [{"lease_id": "992", "address": "3 Preview St", "action": "create", "invite": "2099-12-01",
+                 "due": "2099-12-06", "start": "2099-12-01"}]
+        with mock.patch.object(movein.rentcheck, "configured", return_value=True), \
+             mock.patch.object(movein, "plan", return_value=rows), \
+             mock.patch.object(movein, "create") as cr:
+            out = movein.run()
+        cr.assert_not_called()
+        self.assertEqual((out["live"], out["created"]), (False, 0))
 
 
 class ChatTests(unittest.TestCase):
@@ -401,6 +467,7 @@ class ChatTests(unittest.TestCase):
     def test_mcp_lists_movein_tools(self):
         names = [t["name"] for t in mcp.handle({"jsonrpc": "2.0", "id": 9, "method": "tools/list"})["result"]["tools"]]
         self.assertIn("set_move_in_due_date", names)
+        self.assertIn("create_move_in_inspections", names)
 
 
 class AppTests(unittest.TestCase):

@@ -51,7 +51,8 @@ def api_status():
 @bp.route("/api/settings", methods=["POST"])
 def api_settings():
     d = request.get_json(silent=True) or {}
-    allowed = {"autorun": ("0", "1"), "alerts": ("0", "1"), "sharing_mode": ("off", "preview", "live")}
+    allowed = {"autorun": ("0", "1"), "alerts": ("0", "1"), "sharing_mode": ("off", "preview", "live"),
+               "movein_mode": ("off", "preview", "live")}
     changed = []
     for k, ok in allowed.items():
         if k in d:
@@ -175,18 +176,29 @@ def api_rentvine_probe():
 # ---------- move-in inspections ----------
 @bp.route("/api/movein")
 def api_movein():
-    st = movein.status() if rentcheck.configured() else {"automation": None, "error": "RentCheck isn't connected"}
+    st = movein.status()
+    st["connected"] = rentcheck.configured()
     st["overrides"] = store.movein_overrides(limit=40)
-    st["due_days"] = movein.DUE_DAYS
     return jsonify(st)
 
 
-@bp.route("/api/movein/setup", methods=["POST"])
-def api_movein_setup():
+@bp.route("/api/movein/preview", methods=["POST"])
+def api_movein_preview():
     try:
-        return jsonify({"ok": True, "created": movein.create_automation()})
+        return jsonify({"ok": True, "rows": movein.plan()})
     except Exception as e:
-        store.log("movein", "Couldn't create the move-in automation: %s" % e, ok=False)
+        return _err(e)
+
+
+@bp.route("/api/movein/create", methods=["POST"])
+def api_movein_create():
+    """Create the missing move-in inspections now (staff clicked 'Create now')."""
+    try:
+        r = movein.run(live=True)
+        return jsonify({"ok": True, "created": r.get("created", 0), "failed": r.get("failed", []),
+                        "rows": r.get("planned", [])})
+    except Exception as e:
+        store.log("movein", "Creating move-in inspections failed: %s" % e, ok=False)
         return _err(e)
 
 

@@ -26,6 +26,7 @@ DEFAULTS = {
     "alerts": "1",              # post flag alerts to Slack
     "alerts_since": "",         # only alert on inspections completed on/after this date (set at first run)
     "share_path": "",           # Rentvine endpoint confirmed for changing an attachment's sharing
+    "movein_mode": "preview",   # off | preview | live: the hub creating move-in inspections in RentCheck
 }
 
 
@@ -57,6 +58,9 @@ def init():
         c.execute("""CREATE TABLE IF NOT EXISTS movein_overrides (
             id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, address TEXT, due_date TEXT, invite_date TEXT,
             note TEXT, author TEXT, status TEXT, inspection_id TEXT, detail TEXT, updated TEXT)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS movein_created (
+            lease_id TEXT PRIMARY KEY, ts TEXT, address TEXT, unit_id TEXT, rc_property_id TEXT,
+            inspection_id TEXT, invite_date TEXT, due_date TEXT, sent_to TEXT, status TEXT, detail TEXT)""")
         c.execute("""CREATE TABLE IF NOT EXISTS notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, lease_id TEXT, address TEXT, kind TEXT,
             text TEXT, author TEXT)""")
@@ -218,3 +222,29 @@ def update_movein_override(oid, status, inspection_id=None, detail=None):
     with _lock, _conn() as c:
         c.execute("UPDATE movein_overrides SET status=?, inspection_id=COALESCE(?, inspection_id), "
                   "detail=COALESCE(?, detail), updated=? WHERE id=?", (status, inspection_id, detail, _now(), int(oid)))
+
+
+# ---------- move-in inspections the hub created (one per lease) ----------
+def record_movein(lease_id, address, unit_id, rc_property_id, inspection_id, invite_date, due_date, sent_to,
+                  status, detail=""):
+    with _lock, _conn() as c:
+        c.execute("""INSERT INTO movein_created(lease_id,ts,address,unit_id,rc_property_id,inspection_id,
+                     invite_date,due_date,sent_to,status,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                     ON CONFLICT(lease_id) DO UPDATE SET ts=excluded.ts, address=excluded.address,
+                     unit_id=excluded.unit_id, rc_property_id=excluded.rc_property_id,
+                     inspection_id=excluded.inspection_id, invite_date=excluded.invite_date,
+                     due_date=excluded.due_date, sent_to=excluded.sent_to, status=excluded.status,
+                     detail=excluded.detail""",
+                  (str(lease_id), _now(), address, str(unit_id or ""), str(rc_property_id or ""),
+                   str(inspection_id or ""), invite_date or "", due_date or "", sent_to or "", status, detail or ""))
+
+
+def movein_created_for(lease_id):
+    with _conn() as c:
+        r = c.execute("SELECT * FROM movein_created WHERE lease_id=?", (str(lease_id),)).fetchone()
+    return dict(r) if r else None
+
+
+def movein_created(limit=30):
+    with _conn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM movein_created ORDER BY ts DESC LIMIT ?", (int(limit),))]

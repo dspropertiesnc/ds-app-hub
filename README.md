@@ -296,12 +296,18 @@ the office (2601 Oakcrest Ave, geocoded once in the browser) or the inspector's 
 to the start. "Open in Google Maps" opens turn-by-turn directions (split into parts of 10 stops). Each stop shows
 status, pets and the first tenant's phone.
 
-**Move-in inspections.** "Set up the move-in automation" (Inspections page) creates a RentCheck automation: the
-D&S Move-in template goes to the current residents on the lease start date, due `MOVEIN_DUE_DAYS` (5) days later,
-for every unit. It refuses if a move-in automation already exists. Exceptions (e.g. 1401 Pebble Dr: lease starts
-12/01, move-in 01/01, due 01/05) are saved on the same page or through the chat; the hourly run pushes the new due
-date (and optional send date) onto the open RentCheck move-in inspection once it exists. RentCheck only accepts
-due-date changes before the inspection is completed.
+**Move-in inspections.** The hub creates them (RentCheck's plan allows 2 automations, both used by the walkthroughs,
+and refuses a third). Every hour it reads Rentvine for leases starting in the next `MOVEIN_LOOKAHEAD_DAYS` (3) days
+or the last `MOVEIN_CATCHUP_DAYS` (5), keeps real move-ins (a move-in date more than 30 days before the lease start
+is a renewal and is skipped, as are rooms, the annual commercial unit and units taken off the schedule), matches the
+RentCheck unit by its Rentvine sync id (`unit-<unitID>`), skips any unit that already has a move-in, and creates one
+with `POST /v2/inspections`: D&S Move-in template, Fast-Track off, sent on the lease start date, due
+`MOVEIN_DUE_DAYS` (5) days after the move-in date, assigned to the lease's residents (or the non-cosigner tenant
+emails from Rentvine if RentCheck hasn't synced the residents yet). Mode switch on the Inspections page: Off,
+Preview (lists what it would create) or Live; "Check upcoming move-ins" shows the list, "Create missing now" runs
+it. Exceptions (e.g. 1401 Pebble Dr: lease starts 12/01, move-in 01/01, send 01/01, due 01/05) are saved on the same
+page or through the chat; they set the dates when the inspection is created, or are pushed onto an existing open
+move-in. RentCheck only accepts due-date changes before the inspection is completed.
 
 **Ask Claude.** A chat panel on both Inspections pages (`/inspections/api/chat`, the hub's `ANTHROPIC_API_KEY`,
 model `INSPECTIONS_CHAT_MODEL`). Same tools as the connector plus the move-in tools. Changes need a "yes" first.

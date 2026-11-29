@@ -67,7 +67,15 @@
 <div class="card">
   <h2>Move-in inspections</h2>
   <div id="mvStatus" class="help" style="margin:0 0 8px">Loading…</div>
-  <div class="row" id="mvSetupRow" style="display:none"><button id="mvSetup">Set up the move-in automation in RentCheck</button></div>
+  <div class="row">
+    <label class="sw">Create move-ins in RentCheck
+      <select id="movein_mode"><option value="off">Off</option><option value="preview">Preview (create nothing)</option><option value="live">Live</option></select>
+    </label>
+    <button class="sec" id="mvPrev">Check upcoming move-ins</button>
+    <button id="mvCreate">Create missing now</button>
+  </div>
+  <div id="mvPlan" style="margin-top:8px"></div>
+  <div id="mvMade" style="margin-top:8px"></div>
   <h2 style="font-size:13px;margin:12px 0 6px">Exceptions</h2>
   <div class="row">
     <input type="text" id="mvAddr" placeholder="Address, e.g. 1401 Pebble Drive" style="min-width:230px">
@@ -187,20 +195,36 @@ $("#slackTest").onclick = async () => {
 async function loadMovein(){
   try{
     const m = await api("movein");
-    const a = m.automation;
-    $("#mvStatus").innerHTML = a ? `RentCheck automation <b>${esc(a.name)}</b> is ${a.active ? "on" : "<span class='err'>off</span>"}: ${esc(a.template)}, created ${esc(a.when)} the ${esc(a.trigger)}, due ${esc(a.due_days)} days later.`
-      : (m.error ? `<span class="err">${esc(m.error)}</span>` : `No move-in automation in RentCheck yet. The button creates one: the move-in inspection goes to the residents on the lease start date, due ${m.due_days} days later.`);
-    $("#mvSetupRow").style.display = (!a && !m.error) ? "flex" : "none";
+    const t = m.template ? `the <b>${esc(m.template.name)}</b> template` : "the D&S Move-in template";
+    const modeTxt = {off: "<span class='err'>off</span>", preview: "in <b>preview</b> (it lists what it would create, nothing is sent)", live: "<b>live</b>"}[m.mode];
+    $("#mvStatus").innerHTML = `The hub creates each new tenant's move-in inspection in RentCheck with ${t}, full detail: sent on the lease start date, due ${m.due_days} days after the move-in date. It checks every hour for leases starting in the next ${m.lookahead_days} days (and catches up on the last ${m.catchup_days}). Renewals are skipped. Right now it's ${modeTxt}.` + (m.connected ? "" : ` <span class="err">RentCheck isn't connected.</span>`);
+    $("#movein_mode").value = m.mode;
+    const made = m.created || [];
+    $("#mvMade").innerHTML = made.length ? `<h2 style="font-size:13px;margin:12px 0 6px">Created by the hub</h2><table><thead><tr><th>Address</th><th>Sent</th><th>Due</th><th>To</th><th>Status</th></tr></thead><tbody>` + made.map(r => `<tr><td>${esc(r.address)}</td><td>${esc(r.invite_date)}</td><td>${esc(r.due_date)}</td><td>${esc(r.sent_to)}</td><td class="${r.status==="failed"?"err":""}">${esc(r.status)}${r.detail ? `<div class="help">${esc(r.detail)}</div>` : ""}</td></tr>`).join("") + `</tbody></table>` : "";
     const rows = m.overrides || [];
     $("#mvList").innerHTML = rows.length ? `<table><thead><tr><th>Address</th><th>Due</th><th>Send on</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>` + rows.map(o => `<tr><td>${esc(o.address)}</td><td>${esc(o.due_date)}</td><td>${esc(o.invite_date || "")}</td><td>${esc(o.status)}${o.detail ? `<div class="help">${esc(o.detail)}</div>` : ""}</td><td>${esc(o.note)}${o.author ? ` <span class="muted">(${esc(o.author)})</span>` : ""}</td><td>${o.status === "pending" ? `<button class="sec" data-cancel="${o.id}">Cancel</button>` : ""}</td></tr>`).join("") + `</tbody></table>` : `<p class="muted">No exceptions. Add one above, or ask Claude (bottom right).</p>`;
     document.querySelectorAll("[data-cancel]").forEach(b => b.onclick = async () => { await api("movein/override", {cancel: +b.dataset.cancel}); loadMovein(); });
   }catch(e){ $("#mvStatus").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 }
-$("#mvSetup").onclick = async () => {
-  if($("#mvSetup").dataset.armed !== "1"){ $("#mvSetup").dataset.armed = "1"; $("#mvSetup").textContent = "Click again to create it in RentCheck"; return; }
-  $("#mvSetup").disabled = true;
-  try{ await api("movein/setup", {}); }catch(e){ alertBox(e.message); }
-  loadMovein(); load();
+const ACT = {create: "Will create", created: "Created", exists: "Already in RentCheck", skip: "Can't create"};
+function renderMvPlan(rows){
+  if(!rows.length) return `<p class="muted">No new move-ins in the window.</p>`;
+  return `<table><thead><tr><th>Address</th><th>Lease starts</th><th>Sent</th><th>Due</th><th>Tenants</th><th>Status</th></tr></thead><tbody>` + rows.map(r => `<tr><td>${esc(r.address)}${r.override_note ? `<div class="help">Exception: ${esc(r.override_note)}</div>` : ""}</td><td>${esc(r.start)}${r.lease_status === "pending" ? ' <span class="muted">(pending)</span>' : ""}</td><td>${esc(r.invite)}</td><td>${esc(r.due)}</td><td>${(r.tenants||[]).map(t => esc(t.name)).join(", ")}</td><td><b>${esc(ACT[r.action] || r.action)}</b>${r.reason ? `<div class="help">${esc(r.reason)}</div>` : ""}</td></tr>`).join("") + `</tbody></table>`;
+}
+$("#movein_mode").onchange = async e => { try{ await api("settings", {movein_mode: e.target.value}); }catch(err){ alertBox(err.message); } loadMovein(); load(); };
+$("#mvPrev").onclick = async () => {
+  $("#mvPlan").innerHTML = `<p class="muted">Checking Rentvine and RentCheck…</p>`;
+  try{ const r = await api("movein/preview", {}); $("#mvPlan").innerHTML = renderMvPlan(r.rows || []); }
+  catch(e){ $("#mvPlan").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+$("#mvCreate").onclick = async () => {
+  const b = $("#mvCreate");
+  if(b.dataset.armed !== "1"){ b.dataset.armed = "1"; b.textContent = "Click again to create them in RentCheck"; return; }
+  b.dataset.armed = ""; b.textContent = "Create missing now"; b.disabled = true;
+  $("#mvPlan").innerHTML = `<p class="muted">Creating…</p>`;
+  try{ const r = await api("movein/create", {}); $("#mvPlan").innerHTML = `<p>Created ${r.created}${(r.failed||[]).length ? `, <span class="err">failed: ${esc(r.failed.join(", "))}</span>` : ""}.</p>` + renderMvPlan(r.rows || []); }
+  catch(e){ $("#mvPlan").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  b.disabled = false; loadMovein(); load();
 };
 $("#mvAdd").onclick = async () => {
   try{ await api("movein/override", {address: $("#mvAddr").value.trim(), due_date: $("#mvDue").value, invite_date: $("#mvInv").value, note: $("#mvNote").value.trim()}); $("#mvAddr").value = $("#mvNote").value = ""; }
