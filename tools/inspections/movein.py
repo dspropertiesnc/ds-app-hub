@@ -4,7 +4,9 @@ inspection is due 01/05) are stored here and pushed onto the inspection once Ren
 
 RentCheck API (Automations): POST /v1/automations creates an automation in the deactivated state; a PUT with
 {"active": true} turns it on. Trigger "lease-start"; creation_date {unit: days, value: 0, condition: after,
-due_date_after_days: 5}; assignment to the current residents; every unit.
+due_date_after_days: 5}; assigned to the incoming ("future") residents; every unit; full detail.
+Walkthroughs (RentCheck's built-in Post Move-In / Pre-Renewal automations) were set on 11/29 to 90 days after
+lease start and 90 days before lease end, Fast-Track on; every other inspection type stays full detail.
 Due dates can only be changed while the inspection is Scheduled or In Progress (PUT /v1/inspections/{id}).
 """
 import os, re, json, datetime
@@ -75,7 +77,10 @@ def create_automation():
             "inspection_template_id": tmpl["id"],
             "creation_date": {"unit": "days", "value": 0, "condition": "after", "due_date_after_days": DUE_DAYS},
             "trigger_type": "lease-start",
-            "assignment_type": {"type": "residents", "resident_type": "current"},
+            # "future" = the incoming residents of the new lease. "current" would be the outgoing tenant on a
+            # turnover, or nobody on a vacant unit. Move-ins are full detail (no fast-track).
+            "assignment_type": {"type": "residents", "resident_type": "future"},
+            "fast_track": False,
             "recurrence": {"frequency": "does_not_repeat"}}
     created = rentcheck._data(rentcheck.request("POST", "/v1/automations", body)) or {}
     aid = created.get("id")
