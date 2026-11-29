@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+{% block title %}Inspection Schedule — Doss &amp; Spaulding{% endblock %}
+{% block nav %}<a href="/inspections/">Inspections</a> · <a href="/">All tools</a>{% endblock %}
+{% block style %}
+  main{max-width:1180px}
+  h1{font-size:22px;margin:4px 0 2px}
+  .sub{color:var(--gray);font-size:13px;margin:0 0 14px}
+  .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+  .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer}
+  .chip.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  input[type=search],input[type=text],textarea,select{border:1px solid var(--line);border-radius:7px;padding:7px 9px;font-size:13px;font-family:inherit}
+  input[type=search]{min-width:240px}
+  button{background:var(--accent);color:#fff;border:0;border-radius:7px;padding:7px 12px;font-weight:600;font-size:13px;cursor:pointer}
+  button.sec{background:#fff;color:var(--accent-dark);border:1px solid var(--accent)}
+  button:disabled{opacity:.45;cursor:default}
+  .muted{color:var(--gray)} .err{color:#c62828}
+  table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:13px}
+  th{text-align:left;color:var(--gray);font-weight:600;font-size:12px;padding:9px 8px;border-bottom:1px solid var(--line);background:#fbfaf7}
+  td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+  tr.row{cursor:pointer} tr.row:hover td{background:#fcfaf5}
+  tr.open td{background:#fcfaf5}
+  .st{display:inline-block;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700;white-space:nowrap}
+  .st.overdue{background:#fde8e8;color:#b71c1c}.st.soon{background:#fff3dc;color:#9a5b00}
+  .st.ok{background:#eef5ee;color:#2e6b31}.st.done{background:#f0f0f0;color:#666}
+  .tag{display:inline-block;font-size:11px;border-radius:5px;padding:1px 6px;background:var(--sub);color:var(--accent-dark);font-weight:600;margin-left:4px}
+  .detail td{background:#fffdf8;padding:14px 16px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+  .box h3{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--gray);margin:0 0 6px}
+  .box p{margin:3px 0}
+  .pet{font-weight:600}
+  .keyok{color:#2e6b31;font-weight:600}
+  .compose textarea{width:100%;min-height:90px;box-sizing:border-box}
+  .compose input[type=text]{width:100%;box-sizing:border-box;margin-bottom:6px}
+  .note{border-left:3px solid var(--accent);padding:2px 0 2px 8px;margin:6px 0}
+  .note.unauthorized_pet{border-color:#c62828}
+  .msg{font-size:12px;margin-top:6px}
+{% endblock %}
+{% block content %}
+<h1>Inspection Schedule</h1>
+<p class="sub">12-month leases: a walkthrough 90 days after the start and 90 days before the end. Month-to-month and leases over 18 months: every 6 months. 1560 NC Hwy 68: once a year. Click a row for tenants, pets, occupants and contact buttons.</p>
+
+<div class="bar">
+  <span class="chip on" data-f="due">Overdue + due soon</span>
+  <span class="chip" data-f="overdue">Overdue</span>
+  <span class="chip" data-f="soon">Due soon</span>
+  <span class="chip" data-f="all">All</span>
+  <input type="search" id="q" placeholder="Search address or tenant">
+  <span style="flex:1"></span>
+  <span class="muted" id="built"></span>
+  <button class="sec" id="refresh">Refresh from Rentvine</button>
+</div>
+<div class="msg" id="job"></div>
+
+<table>
+  <thead><tr><th style="width:92px">Status</th><th>Address</th><th style="width:150px">Last inspection</th><th style="width:170px">Next due</th><th>Tenants</th><th style="width:110px">Pets</th><th style="width:80px">Occupants</th></tr></thead>
+  <tbody id="rows"><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
+</table>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fd = s => { if(!s) return ""; const [y,m,d] = s.slice(0,10).split("-"); return `${+m}/${+d}/${y.slice(2)}`; };
+const LABEL = {overdue:"Overdue", soon:"Due soon", ok:"On track", done:"Done this term"};
+let DATA = null, filter = "due", openId = null, polling = null;
+
+async function api(path, body){
+  const r = await fetch("/inspections/api/" + path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const d = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+  return d;
+}
+
+function daysFrom(s){ if(!s) return null; return Math.round((new Date(s+"T12:00:00") - new Date()) / 864e5); }
+
+function rowMatches(r){
+  if(filter === "due" && !(r.status === "overdue" || r.status === "soon")) return false;
+  if(filter !== "all" && filter !== "due" && r.status !== filter) return false;
+  const q = $("#q").value.trim().toLowerCase();
+  if(q && !(r.address.toLowerCase().includes(q) || r.tenants.some(t => t.name.toLowerCase().includes(q)))) return false;
+  return true;
+}
+
+function petsCell(r){
+  if(!r.pets.length) return `<span class="keyok">No pets</span>`;
+  return r.pets.map(p => `<span class="pet">${esc(p.type)}</span>`).join(", ");
+}
+
+function render(){
+  if(!DATA) return;
+  $("#built").textContent = DATA.built ? "Updated " + new Date(DATA.built).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}) : "Not built yet";
+  const c = DATA.counts || {};
+  document.querySelector('[data-f="due"]').textContent = `Overdue + due soon (${(c.overdue||0)+(c.soon||0)})`;
+  document.querySelector('[data-f="overdue"]').textContent = `Overdue (${c.overdue||0})`;
+  document.querySelector('[data-f="soon"]').textContent = `Due soon (${c.soon||0})`;
+  document.querySelector('[data-f="all"]').textContent = `All (${(DATA.rows||[]).length})`;
+  const rows = (DATA.rows||[]).filter(rowMatches);
+  if(!DATA.rows || !DATA.rows.length){ $("#rows").innerHTML = `<tr><td colspan="7" class="muted">No schedule yet. Click “Refresh from Rentvine” to build it (about a minute).</td></tr>`; return; }
+  if(!rows.length){ $("#rows").innerHTML = `<tr><td colspan="7" class="muted">Nothing here. Try “All”.</td></tr>`; return; }
+  $("#rows").innerHTML = rows.map(r => {
+    const dd = daysFrom(r.due);
+    const dueTxt = r.due ? `${fd(r.due)} <span class="muted">(${dd < 0 ? (-dd) + " days late" : dd === 0 ? "today" : "in " + dd + " days"})</span>` : `<span class="muted">${esc(r.reason)}</span>`;
+    const tags = (r.lease_status === "pending" ? `<span class="tag">Starts ${fd(r.start)}</span>` : "") + (r.month_to_month ? `<span class="tag">Month-to-month</span>` : "") + (r.annual ? `<span class="tag">Yearly</span>` : "") + (r.notes.some(n => n.kind === "unauthorized_pet") ? `<span class="tag" style="background:#fde8e8;color:#b71c1c">Unauthorized pet noted</span>` : "");
+    const main = `<tr class="row ${openId===r.lease_id?"open":""}" data-id="${r.lease_id}">
+      <td><span class="st ${r.status}">${LABEL[r.status]||r.status}</span></td>
+      <td><b>${esc(r.address)}</b>${tags}<div class="muted">${esc(r.city)}</div></td>
+      <td>${r.last ? fd(r.last.date) + `<div class="muted">${esc(r.last.template.replace(/^D&S\s*-?\s*/,""))}</div>` : `<span class="muted">None on record</span>`}</td>
+      <td>${dueTxt}${r.due ? `<div class="muted">${esc(r.reason)}</div>` : ""}</td>
+      <td>${esc(r.tenants.map(t => t.name).join(", ")) || `<span class="muted">—</span>`}</td>
+      <td>${petsCell(r)}</td>
+      <td>${r.occupant_count}</td></tr>`;
+    return main + (openId === r.lease_id ? detail(r) : "");
+  }).join("");
+  document.querySelectorAll("tr.row").forEach(tr => tr.onclick = () => { openId = openId === tr.dataset.id ? null : tr.dataset.id; render(); });
+  if(openId) wireDetail(rows.find(r => r.lease_id === openId));
+}
+
+function firstNames(r){ const n = r.tenants.filter(t => !t.cosigner).map(t => t.name.split(" ")[0]); return n.length > 1 ? n.slice(0,-1).join(", ") + " and " + n[n.length-1] : (n[0] || "there"); }
+
+function detail(r){
+  const people = r.tenants.filter(t => !t.cosigner);
+  const tenants = r.tenants.map(t => `<p><b>${esc(t.name)}</b>${t.primary?' <span class="tag">Primary</span>':''}${t.cosigner?' <span class="tag">Co-signer</span>':''}<br>
+      ${t.phone ? `<a href="tel:${esc(t.phone)}">${esc(t.phone)}</a>` : '<span class="muted">No phone</span>'} · ${t.email ? `<a href="mailto:${esc(t.email)}">${esc(t.email)}</a>` : '<span class="muted">No email</span>'}</p>`).join("") || `<p class="muted">No tenants on the lease.</p>`;
+  const pets = r.pets.length ? r.pets.map(p => `<p class="pet">${esc(p.type)}${p.name ? " · " + esc(p.name) : ""}${p.weight ? " · " + esc(p.weight) + " lbs" : ""}${p.service ? ' <span class="tag">Service animal</span>' : ""}${p.esa ? ' <span class="tag">ESA</span>' : ""}</p>`).join("") + `<p class="muted">Pet on the lease: coordinate with the tenant before entering.</p>`
+    : `<p class="keyok">No pets on the lease.</p><p class="muted">If scheduling stalls, the inspector can enter with a key after advance notice.</p>`;
+  const others = r.occupants.map(o => esc(o.name)).join(", ");
+  const occ = `<p><b>${r.occupant_count}</b> on the lease: ${people.length} tenant${people.length==1?"":"s"}${r.occupants.length ? ` + ${r.occupants.length} other${r.occupants.length==1?"":"s"} (${others})` : ""}</p>`;
+  const lease = `<p>${r.lease_status === "pending" ? "Starts" : "Started"} ${fd(r.start)}${r.end ? " · ends " + fd(r.end) : ""}${r.month_to_month ? " · month-to-month" : ""}</p>${r.move_in && r.move_in !== r.start ? `<p>Move-in ${fd(r.move_in)}</p>` : ""}`;
+  const insp = r.inspections.length ? r.inspections.slice().reverse().map(i => `<p>${fd(i.date)} · ${esc(i.template)}</p>`).join("") : `<p class="muted">No agent inspections on record.</p>`;
+  const notes = r.notes.map(n => `<div class="note ${n.kind}"><b>${esc(n.label)}</b> · ${fd(n.ts)}${n.author ? " · " + esc(n.author) : ""}<br>${esc(n.text)}</div>`).join("");
+  const phones = people.map(t => t.phone).filter(Boolean), emails = people.map(t => t.email).filter(Boolean);
+  const msg = `Hi ${firstNames(r)}, this is Doss & Spaulding Properties. It's time for the routine walkthrough at ${r.address}. What days and times work for you over the next week?`;
+  return `<tr class="detail"><td colspan="7"><div class="grid">
+    <div class="box"><h3>Tenants</h3>${tenants}<h3 style="margin-top:12px">Occupants</h3>${occ}</div>
+    <div class="box"><h3>Pets / animals</h3>${pets}<h3 style="margin-top:12px">Lease</h3>${lease}</div>
+    <div class="box"><h3>Inspections</h3>${insp}<p class="muted">Next: ${r.due ? fd(r.due) : "—"} (${esc(r.reason)})</p></div>
+    <div class="box compose"><h3>Contact ${people.length > 1 ? "all tenants (one group thread)" : "tenant"}</h3>
+      <input type="text" id="subj" value="Routine walkthrough at ${esc(r.address)}">
+      <textarea id="body">${esc(msg)}</textarea>
+      <div class="bar" style="margin:6px 0 0">
+        <button id="sendText" ${!DATA.can_text || !phones.length ? "disabled" : ""} title="${DATA.can_text ? "" : "Add QUO_API_KEY in Render to turn on texting"}">Text from Maintenance line</button>
+        <button class="sec" id="sendEmail" ${!DATA.can_email || !emails.length ? "disabled" : ""}>Email from info@</button>
+      </div>
+      <div class="msg" id="cmsg">${DATA.can_text ? "" : '<span class="muted">Texting turns on once QUO_API_KEY is added in Render.</span>'}</div>
+    </div>
+    <div class="box"><h3>Inspector notes</h3>${notes || '<p class="muted">None yet.</p>'}
+      <select id="nkind">${Object.entries(DATA.note_kinds).map(([k,v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>
+      <textarea id="ntext" placeholder="e.g. Saw a cat in the back bedroom; no cat on the lease" style="width:100%;min-height:54px;box-sizing:border-box;margin-top:6px"></textarea>
+      <input type="text" id="nauthor" placeholder="Your name" style="width:100%;box-sizing:border-box;margin-top:6px">
+      <div class="bar" style="margin:6px 0 0"><button class="sec" id="saveNote">Save note</button></div>
+    </div>
+  </div></td></tr>`;
+}
+
+function wireDetail(r){
+  if(!r) return;
+  const people = r.tenants.filter(t => !t.cosigner);
+  const ask = (btn, what, fn) => {
+    btn.onclick = async e => {
+      e.stopPropagation();
+      if(btn.dataset.armed !== "1"){ btn.dataset.armed = "1"; btn.textContent = "Click again to send " + what; return; }
+      btn.disabled = true;
+      try{ const res = await fn(); $("#cmsg").innerHTML = `Sent to ${esc(res.to.join(", "))}.`; }
+      catch(err){ $("#cmsg").innerHTML = `<span class="err">${esc(err.message)}</span>`; btn.disabled = false; }
+    };
+  };
+  const t = $("#sendText"), m = $("#sendEmail");
+  if(t && !t.disabled) ask(t, "the text", () => api("contact/text", {lease_id: r.lease_id, phones: people.map(p => p.phone), body: $("#body").value}));
+  if(m && !m.disabled) ask(m, "the email", () => api("contact/email", {lease_id: r.lease_id, emails: people.map(p => p.email), subject: $("#subj").value, body: $("#body").value}));
+  document.querySelectorAll(".detail input,.detail textarea,.detail select").forEach(el => el.onclick = e => e.stopPropagation());
+  $("#saveNote").onclick = async e => {
+    e.stopPropagation();
+    const text = $("#ntext").value.trim(); if(!text) return;
+    try{ const res = await api("notes", {lease_id: r.lease_id, address: r.address, kind: $("#nkind").value, text, author: $("#nauthor").value}); r.notes = res.notes; render(); }
+    catch(err){ alert(err.message); }
+  };
+}
+
+async function load(){
+  DATA = await api("schedule");
+  render();
+  const j = DATA.job;
+  if(j && j.kind === "schedule" && !j.done){ $("#job").textContent = j.progress + "…"; if(!polling) polling = setInterval(poll, 4000); }
+}
+async function poll(){
+  const j = await api("job");
+  if(j.kind !== "schedule"){ clearInterval(polling); polling = null; return; }
+  $("#job").innerHTML = j.done ? (j.error ? `<span class="err">Refresh failed: ${esc(j.error)}</span>` : "") : esc(j.progress) + "…";
+  if(j.done){ clearInterval(polling); polling = null; load(); }
+}
+$("#refresh").onclick = async () => {
+  try{ await api("schedule/refresh", {}); $("#job").textContent = "Refreshing from Rentvine…"; if(!polling) polling = setInterval(poll, 4000); }
+  catch(e){ $("#job").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+document.querySelectorAll(".chip").forEach(ch => ch.onclick = () => { document.querySelectorAll(".chip").forEach(c => c.classList.remove("on")); ch.classList.add("on"); filter = ch.dataset.f; render(); });
+$("#q").oninput = render;
+load();
+</script>
+{% endblock %}

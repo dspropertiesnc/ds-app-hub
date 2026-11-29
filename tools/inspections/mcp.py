@@ -8,7 +8,7 @@ It's a second way into the same engine the dashboard and the hourly run use: any
 in the dashboard's activity log.
 """
 import os, json, hmac, datetime
-from . import pipeline, rentcheck, rules, store, rv
+from . import pipeline, rentcheck, rules, store, rv, schedule
 
 TOKEN = os.getenv("INSPECTIONS_MCP_TOKEN", "").strip()
 PROTOCOL = "2025-06-18"
@@ -44,6 +44,13 @@ TOOLS = [
                     "Requires confirm=true.",
      "inputSchema": {"type": "object", "required": ["confirm"], "properties": {
          "address": {"type": "string"}, "all": {"type": "boolean"}, "confirm": {"type": "boolean"}}}},
+    {"name": "inspection_schedule",
+     "description": "Which units are overdue or due soon for a walkthrough, with the reason, last inspection, "
+                    "tenants' contact info, pets on the lease and the number of occupants. Filter by status "
+                    "(overdue, soon, ok, done) or address.",
+     "inputSchema": {"type": "object", "properties": {
+         "status": {"type": "string", "enum": ["overdue", "soon", "ok", "done", "all"]},
+         "address": {"type": "string"}}}},
     {"name": "run_now",
      "description": "Run the automation once now: post new flag alerts to #maintenance and apply sharing to "
                     "reports synced in the last 3 days.",
@@ -130,6 +137,21 @@ def call(name, args):
         res = pipeline.run_sharing(full=bool(args.get("all")), address=args.get("address") or None)
         store.log("sharing", "Claude (MCP) ran fix_sharing for %s" % (args.get("address") or "all reports"))
         return res
+    if name == "inspection_schedule":
+        data = schedule.load()
+        if not data:
+            raise ValueError("The schedule hasn't been built yet; open /inspections/schedule and refresh.")
+        rows = data["rows"]
+        st = args.get("status") or "all"
+        if st != "all":
+            rows = [r for r in rows if r["status"] == st]
+        if args.get("address"):
+            a = args["address"].lower()
+            rows = [r for r in rows if a in r["address"].lower()]
+        notes = store.notes_by_lease()
+        for r in rows:
+            r["notes"] = notes.get(r["lease_id"], [])[:5]
+        return {"built": data["built"], "counts": data["counts"], "rows": rows}
     if name == "run_now":
         return pipeline.run_once("claude")
     if name == "automation_status":

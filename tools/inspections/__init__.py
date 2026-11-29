@@ -11,7 +11,7 @@ Everything runs from the dashboard first. The hourly run and live sharing are sw
 off/preview until each piece is confirmed on the live accounts.
 """
 from flask import Blueprint, request, jsonify, render_template, Response
-from . import store, pipeline, rentcheck, rv, slack, mcp
+from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact
 
 bp = Blueprint("inspections", __name__, url_prefix="/inspections", template_folder="templates")
 
@@ -19,6 +19,12 @@ META = {"name": "Inspections",
         "desc": "RentCheck reports: flag alerts to #maintenance, owner/tenant sharing in Rentvine, and the "
                 "activity log.",
         "url": "/inspections/", "group": "Maintenance & Turns", "icon": "\U0001F50E", "ready": True}
+
+SCHEDULE_META = {"name": "Inspection Schedule",
+                 "desc": "Every occupied unit's last and next walkthrough, overdue first. Tenants, pets and "
+                         "occupants per lease, with text and email buttons.",
+                 "url": "/inspections/schedule", "group": "Maintenance & Turns", "icon": "\U0001F4C5",
+                 "ready": True}
 
 store.init()
 pipeline.start_scheduler()
@@ -163,6 +169,63 @@ def api_rentvine_probe():
     try:
         return jsonify(rv.probe(request.args.get("path", ""), params))
     except Exception as e:
+        return _err(e)
+
+
+# ---------- inspection schedule ----------
+@bp.route("/schedule")
+def schedule_page():
+    return render_template("schedule.html")
+
+
+@bp.route("/api/schedule")
+def api_schedule():
+    data = schedule.load() or {"rows": [], "built": None, "counts": {}}
+    notes = store.notes_by_lease()
+    for r in data.get("rows", []):
+        r["notes"] = notes.get(r["lease_id"], [])
+    data["can_text"] = contact.quo_configured()
+    data["can_email"] = contact.email_configured()
+    data["note_kinds"] = store.NOTE_KINDS
+    data["job"] = pipeline.job_status()
+    return jsonify(data)
+
+
+@bp.route("/api/schedule/refresh", methods=["POST"])
+def api_schedule_refresh():
+    ok = pipeline.start_job("schedule", lambda progress: schedule.build(progress=progress))
+    return jsonify({"started": ok}), (200 if ok else 409)
+
+
+@bp.route("/api/notes", methods=["POST"])
+def api_notes():
+    d = request.get_json(silent=True) or {}
+    if not d.get("lease_id") or not (d.get("text") or "").strip():
+        return _err("lease_id and text are required")
+    store.add_note(d["lease_id"], d.get("address") or "", d.get("kind") or "note", d["text"], d.get("author") or "")
+    return jsonify({"ok": True, "notes": store.notes_by_lease().get(str(d["lease_id"]), [])})
+
+
+@bp.route("/api/contact/text", methods=["POST"])
+def api_contact_text():
+    d = request.get_json(silent=True) or {}
+    try:
+        to = contact.send_text(d.get("phones") or [], d.get("body") or "", ref=d.get("lease_id") or "")
+        return jsonify({"ok": True, "to": to})
+    except Exception as e:
+        store.log("contact", "Text failed: %s" % e, ok=False, ref=d.get("lease_id") or "")
+        return _err(e)
+
+
+@bp.route("/api/contact/email", methods=["POST"])
+def api_contact_email():
+    d = request.get_json(silent=True) or {}
+    try:
+        to = contact.send_email(d.get("emails") or [], d.get("subject") or "", d.get("body") or "",
+                                ref=d.get("lease_id") or "")
+        return jsonify({"ok": True, "to": to})
+    except Exception as e:
+        store.log("contact", "Email failed: %s" % e, ok=False, ref=d.get("lease_id") or "")
         return _err(e)
 
 

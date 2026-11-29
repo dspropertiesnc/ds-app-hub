@@ -102,7 +102,7 @@ async function load(){
 
 function showJob(j){
   if(!j || !j.kind){ $("#job").textContent = ""; return; }
-  if(!j.done){ $("#job").innerHTML = `<b>${esc(j.kind)}</b>: ${esc(j.progress)}…`; if(!polling) polling = setInterval(pollJob, 2500); return; }
+  if(!j.done){ $("#job").innerHTML = `<b>${esc(j.kind)}</b>: ${esc(j.progress)}…`; if(!polling) polling = setInterval(pollJob, 4000); return; }
   $("#job").innerHTML = j.error ? `<span class="err"><b>${esc(j.kind)}</b> failed: ${esc(j.error)}</span>` : `<b>${esc(j.kind)}</b> finished.`;
   const key = j.kind + j.started;
   if(key !== lastJobKey){ lastJobKey = key; renderResult(j.kind, j.result); }
@@ -140,7 +140,7 @@ function renderResult(kind, r){
 }
 
 async function start(path, body){
-  try{ await api(path, body || {}); $("#result").innerHTML = ""; pollJob(); if(!polling) polling = setInterval(pollJob, 2500); }
+  try{ await api(path, body || {}); $("#result").innerHTML = ""; pollJob(); if(!polling) polling = setInterval(pollJob, 4000); }
   catch(e){ $("#job").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 }
 
