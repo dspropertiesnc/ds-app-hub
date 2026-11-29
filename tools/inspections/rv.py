@@ -142,16 +142,25 @@ def share_path():
 
 
 def set_sharing(attachment_id, owner, tenant, path=None):
-    """Set owner/tenant portal sharing on one attachment. Never sends Rentvine's notification email."""
+    """Set owner/tenant portal sharing on one attachment. Never sends Rentvine's notification email.
+    Paced like the reads, and retried with backoff when Rentvine answers 429."""
     spec = path or share_path()
     if not spec:
         raise RuntimeError("The Rentvine sharing endpoint isn't confirmed yet, so sharing is preview-only.")
     method, tmpl = spec.split(" ", 1)
     body = {"isSharedWithOwner": "1" if owner else "0", "isSharedWithTenant": "1" if tenant else "0"}
-    code, resp = _send(method.upper(), tmpl.replace("{id}", str(int(attachment_id))), body)
-    if code >= 300:
-        raise RuntimeError("Rentvine answered %s: %s" % (code, str(resp)[:200]))
-    return resp
+    for attempt in range(6):
+        wait = 0.25 - (time.time() - _last_call[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last_call[0] = time.time()
+        code, resp = _send(method.upper(), tmpl.replace("{id}", str(int(attachment_id))), body)
+        if code == 429 and attempt < 5:
+            time.sleep(min(60, 3 * (2 ** attempt)))
+            continue
+        if code >= 300:
+            raise RuntimeError("Rentvine answered %s: %s" % (code, str(resp)[:200]))
+        return resp
 
 
 def verify(attachment_id, file_id, owner, tenant):

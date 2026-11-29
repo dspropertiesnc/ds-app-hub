@@ -180,6 +180,16 @@ class PipelineTests(unittest.TestCase):
             store.set("share_path", "")
 
 
+class RentvineWriteTests(unittest.TestCase):
+    def test_share_retries_429(self):
+        from tools.inspections import rv
+        answers = [(429, ""), (429, ""), (200, {"ok": 1})]
+        with mock.patch.object(rv, "_send", side_effect=lambda *a, **k: answers.pop(0)) as snd, \
+             mock.patch.object(rv.time, "sleep"):
+            self.assertEqual(rv.set_sharing(909, True, False, path="POST /files/attachments/{id}"), {"ok": 1})
+        self.assertEqual(snd.call_count, 3)
+
+
 class RentCheckAuthTests(unittest.TestCase):
     def test_login_then_bearer_and_relogin_on_401(self):
         import base64, time as _t, urllib.error
