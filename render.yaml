@@ -47,3 +47,15 @@ services:
         sync: false          # Rentvine > Settings > Users, Roles & API > API key (access key)
       - key: RENTVINE_API_SECRET
         sync: false          # that key's secret (shown once when the key is created)
+      - key: RENTCHECK_APP_ID
+        sync: false          # RentCheck > Settings > Integrations > RentCheck REST API > App ID
+      - key: RENTCHECK_APP_SECRET
+        sync: false          # same card > App Secret
+      - key: SLACK_BOT_TOKEN
+        sync: false          # "D&S Tools Hub" Slack app > OAuth & Permissions > Bot User OAuth Token
+      - key: SLACK_MAINTENANCE_CHANNEL
+        value: C0BJRTVQSH5   # #maintenance
+      - key: INSPECTIONS_MCP_TOKEN
+        sync: false          # long random string; the Claude connector URL is /inspections/mcp/<this>
+      - key: INSPECTIONS_DB
+        value: /var/data/inspections.db           # inspections activity log, alerts sent, sharing changes
