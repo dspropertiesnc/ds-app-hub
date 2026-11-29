@@ -87,7 +87,7 @@ function pill(ok, label, warn){ return `<span class="pill"><span class="dot ${ok
 
 async function load(){
   const s = await api("status");
-  $("#conn").innerHTML = pill(s.rentcheck, "RentCheck") + pill(s.rentvine, "Rentvine") + pill(s.slack, "Slack #maintenance")
+  $("#conn").innerHTML = pill(s.rentcheck, s.rentcheck ? "RentCheck" : "RentCheck (add " + s.rentcheck_missing + " in Render)") + pill(s.rentvine, "Rentvine") + pill(s.slack, "Slack #maintenance")
     + pill(!!s.share_path, s.share_path ? "Sharing endpoint confirmed" : "Sharing endpoint not confirmed", true)
     + pill(s.persistent, s.persistent ? "Saved to disk" : "Not saved (no disk)", true);
   const st = s.settings;

@@ -180,6 +180,41 @@ class PipelineTests(unittest.TestCase):
             store.set("share_path", "")
 
 
+class RentCheckAuthTests(unittest.TestCase):
+    def test_login_then_bearer_and_relogin_on_401(self):
+        import base64, time as _t, urllib.error
+        from tools.inspections import rentcheck as rc
+        def jwt(exp):
+            body = base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=")
+            return "h." + body + ".s"
+        calls = []
+        state = {"fail_once": True}
+
+        def fake_raw(method, path, body=None, params=None, bearer=None, timeout=45):
+            calls.append((method, path, bearer))
+            if path == "/v1/oAuth2/emailPasswordAuth":
+                return {"data": {"access_token": jwt(int(_t.time()) + 3600), "refresh_token": "r1"}}
+            if path == "/v3/inspections" and state["fail_once"]:
+                state["fail_once"] = False
+                raise urllib.error.HTTPError("u", 401, "x", {}, None)
+            return {"data": [{"id": "abc"}]}
+        with mock.patch.multiple(rc, APP_ID="a", APP_SECRET="b", EMAIL="e@x.com", PASSWORD="p", TOKEN=""), \
+             mock.patch.object(rc, "_raw", side_effect=fake_raw):
+            rc._tok.update(access="", refresh="", exp=0)
+            self.assertTrue(rc.configured())
+            rows = rc.list_inspections(max_pages=1)
+        self.assertEqual(rows, [{"id": "abc"}])
+        logins = [c for c in calls if c[1] == "/v1/oAuth2/emailPasswordAuth"]
+        self.assertEqual(len(logins), 2)          # first sign-in, then again after the 401
+        self.assertTrue(all(c[2] for c in calls if c[1] == "/v3/inspections"))
+
+    def test_missing(self):
+        from tools.inspections import rentcheck as rc
+        with mock.patch.multiple(rc, APP_ID="a", APP_SECRET="b", EMAIL="", PASSWORD="", TOKEN=""):
+            self.assertFalse(rc.configured())
+            self.assertEqual(rc.missing(), "RENTCHECK_EMAIL, RENTCHECK_PASSWORD")
+
+
 class AppTests(unittest.TestCase):
     def test_routes(self):
         import app as hub
