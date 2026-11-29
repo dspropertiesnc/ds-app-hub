@@ -10,6 +10,7 @@ from tools.renewals import bp as renewals_bp, META as RENEWALS_META
 from tools.owner_packet import bp as owner_packet_bp, META as OWNER_PACKET_META
 from tools.screening_calc import bp as screening_calc_bp, META as SCREENING_CALC_META
 from tools.invoices import bp as invoices_bp, META as INVOICES_META
+from tools.inspections import bp as inspections_bp, META as INSPECTIONS_META
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", os.urandom(24).hex())
@@ -26,10 +27,11 @@ app.register_blueprint(renewals_bp)
 app.register_blueprint(owner_packet_bp)
 app.register_blueprint(screening_calc_bp)
 app.register_blueprint(invoices_bp)
+app.register_blueprint(inspections_bp)
 
 # ---- Tool registry, grouped by workflow. Add a card here for each new tool. ----
 TOOL_GROUPS = [
-    {"group": "Maintenance & Turns", "items": [MAKEREADY_META, PUNCHLIST_META]},
+    {"group": "Maintenance & Turns", "items": [INSPECTIONS_META, MAKEREADY_META, PUNCHLIST_META]},
     {"group": "Marketing", "items": [LISTING_INPUT_META, LISTINGS_META]},
     {"group": "Leasing & Contracts", "items": [SCREENING_CALC_META, RENEWALS_META, CONTRACTS_META, EVICTION_META]},
     {"group": "Accounting", "items": [INVOICES_META]},
@@ -44,6 +46,8 @@ def gate():
         return
     p = request.path
     if p.startswith("/static") or p.startswith("/login"):
+        return
+    if p.startswith("/inspections/mcp"):   # Claude connector: checks its own token (tools/inspections/mcp.py)
         return
     if request.method == "POST" or "/generate" in p or "/download" in p:
         return jsonify({"error": "Session expired. Please sign in again."}), 401

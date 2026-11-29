@@ -1,0 +1,194 @@
+"""Checks for the inspection rules, using the real file patterns seen in Rentvine (Nov 2026).
+
+Run: python -m unittest tools.inspections.test_inspections
+"""
+import os, json, tempfile, unittest
+from unittest import mock
+
+os.environ.setdefault("INSPECTIONS_DB", os.path.join(tempfile.mkdtemp(), "insp.db"))
+
+from tools.inspections import rules, slack, mcp, pipeline, store
+
+
+def att(aid, otype, owner=False, tenant=False, fid=1):
+    return {"attachment_id": str(aid), "file_id": str(fid), "object_type_id": otype, "object_id": "1",
+            "owner": owner, "tenant": tenant}
+
+
+class TitleTests(unittest.TestCase):
+    def test_parse(self):
+        p = rules.parse_title("1 Patrick Henry Way - D&S New Vacant Property Inspection inspection-completed-11_24_2026.pdf")
+        self.assertEqual(p["address"], "1 Patrick Henry Way")
+        self.assertEqual(p["template"], "D&S New Vacant Property Inspection")
+        self.assertEqual(p["status"], "completed")
+        self.assertEqual(p["date"], "2026-11-24")
+        self.assertTrue(p["final"])
+        self.assertFalse(p["tenant_conducted"])
+
+    def test_no_extension_and_turn(self):
+        p = rules.parse_title("1904 Hardie St - D&S Biannual Walkthrough inspection-completed-3_23_2026")
+        self.assertEqual(p["template"], "D&S Biannual Walkthrough")
+        t = rules.parse_title("11 Windale Ct - D&S - Turn inspection-completed-9_3_2026.pdf")
+        self.assertEqual(t["address"], "11 Windale Ct")
+        self.assertEqual(t["template"], "D&S - Turn")
+        u = rules.parse_title("102 Wafco Ln, D - D&S New Vacant Property Inspection inspection-completed-9_14_2026.pdf")
+        self.assertEqual(u["address"], "102 Wafco Ln, D")
+
+    def test_draft_and_move_in(self):
+        p = rules.parse_title("106 Knollwood Dr - D&S Move-in inspection-submitted-for-review-10_4_2026.pdf")
+        self.assertEqual(p["status"], "submitted-for-review")
+        self.assertFalse(p["final"])
+        self.assertTrue(p["tenant_conducted"])
+        self.assertTrue(rules.is_tenant_conducted("D&S Move Out"))
+
+    def test_not_a_report(self):
+        self.assertIsNone(rules.parse_title("Lease Agreement - Ivan -1904 Hardie St - 11.16.25-11.30.26.pdf"))
+        self.assertIsNone(rules.parse_title("Property Insurance - 1904 Hardies St - 05.19.2027.pdf"))
+
+
+class SharingRuleTests(unittest.TestCase):
+    walk = rules.parse_title("1904 Hardie St - D&S Biannual Walkthrough inspection-completed-10_1_2026.pdf")
+    movein = rules.parse_title("1010 Idlewood Dr - D&S Move-in inspection-approved-9_26_2026.pdf")
+    vacant = rules.parse_title("1 Patrick Henry Way - D&S New Vacant Property Inspection inspection-completed-11_24_2026.pdf")
+    draft = rules.parse_title("106 Knollwood Dr - D&S Move-in inspection-submitted-for-review-10_4_2026.pdf")
+
+    def test_agent_report_moves_to_unit(self):
+        # Oct 2026 Hardie: unit copy not shared, lease copy shared with owner -> flip it.
+        changes, notes = rules.plan_report(self.walk, [att(3701, 7), att(3703, 4, owner=True)])
+        got = {c["attachment_id"]: (c["owner"], c["tenant"]) for c in changes}
+        self.assertEqual(got, {"3701": (True, False), "3703": (False, False)})
+        self.assertEqual(notes, [])
+
+    def test_agent_report_already_right(self):
+        # Mar 2026 Hardie after the test was undone: unit copy shared with owner, lease copy not.
+        changes, _ = rules.plan_report(self.walk, [att(908, 7, owner=True), att(909, 4)])
+        self.assertEqual(changes, [])
+
+    def test_move_in_shares_lease_with_owner_and_tenant(self):
+        changes, _ = rules.plan_report(self.movein, [att(3612, 7), att(3613, 4)])
+        got = {c["attachment_id"]: (c["owner"], c["tenant"]) for c in changes}
+        self.assertEqual(got, {"3613": (True, True)})
+
+    def test_move_in_unshares_unit_copy(self):
+        changes, _ = rules.plan_report(self.movein, [att(1, 7, owner=True, tenant=True), att(2, 4, owner=True, tenant=True)])
+        got = {c["attachment_id"]: (c["owner"], c["tenant"]) for c in changes}
+        self.assertEqual(got, {"1": (False, False)})
+
+    def test_vacant_unit_only(self):
+        # 1 Patrick Henry: one unit copy, already shared with owner.
+        changes, _ = rules.plan_report(self.vacant, [att(4572, 7, owner=True)])
+        self.assertEqual(changes, [])
+
+    def test_move_in_without_lease_copy(self):
+        changes, notes = rules.plan_report(self.movein, [att(5, 7)])
+        self.assertEqual([(c["owner"], c["tenant"]) for c in changes], [(True, False)])
+        self.assertTrue(notes)
+
+    def test_draft_left_alone_until_final_exists(self):
+        a = [att(3918, 7, owner=True), att(3919, 4)]
+        self.assertEqual(rules.plan_report(self.draft, a, has_final_version=False), ([], []))
+        changes, _ = rules.plan_report(self.draft, a, has_final_version=True)
+        self.assertEqual([(c["attachment_id"], c["owner"]) for c in changes], [("3918", False)])
+
+
+class FlagTests(unittest.TestCase):
+    def test_flagged_items(self):
+        feats = [
+            {"name": "Refrigerator", "section": {"name": "Kitchen"}, "rating": "Poor", "notes": "door seal torn",
+             "maintenance_flags": [{"note": "Replace seal", "skill": "Appliance", "responsibility": "OWNER"}]},
+            {"name": "Sink", "section": {"name": "Kitchen"}, "rating": "Fair", "notes": ""},
+            {"name": "Walls", "section": {"name_with_ordinal": "Bedroom 2"}, "rating": "Good", "notes": "nail holes"},
+            {"name": "Floors", "section": {"name": "Living Room"}, "rating": "Good", "notes": ""},
+            {"name": "Pool", "section": {"name": "Exterior"}, "rating": "Poor", "not_applicable": True},
+        ]
+        items = rules.flagged_items(feats)
+        self.assertEqual([(i["room"], i["item"], i["color"]) for i in items],
+                         [("Bedroom 2", "Walls", "comment"), ("Kitchen", "Refrigerator", "red"),
+                          ("Kitchen", "Sink", "orange")])
+        text = slack.format_alert({"address": "106 Knollwood Dr", "template": "D&S Move-in", "approved": "2026-10-05",
+                                   "url": "https://app.getrentcheck.com/inspections/abc"}, items)
+        self.assertTrue(text.startswith("<!channel> *Inspection flags: 106 Knollwood Dr*"))
+        self.assertIn("Replace seal", text)
+        self.assertIn("Owner", text)
+        self.assertIn("<https://app.getrentcheck.com/inspections/abc|Open the report in RentCheck>", text)
+
+
+class McpTests(unittest.TestCase):
+    def test_protocol(self):
+        r = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                        "params": {"protocolVersion": "2025-06-18", "capabilities": {}}})
+        self.assertEqual(r["result"]["protocolVersion"], "2025-06-18")
+        self.assertIn("tools", r["result"]["capabilities"])
+        self.assertIsNone(mcp.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        names = [t["name"] for t in mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]]
+        self.assertIn("inspection_flags", names)
+        bad = mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                          "params": {"name": "fix_sharing", "arguments": {"address": "x"}}})
+        self.assertTrue(bad["result"]["isError"])
+
+    def test_auth(self):
+        with mock.patch.object(mcp, "TOKEN", "s3cret"):
+            self.assertTrue(mcp.authorized("s3cret", ""))
+            self.assertTrue(mcp.authorized(None, "Bearer s3cret"))
+            self.assertFalse(mcp.authorized("nope", ""))
+        with mock.patch.object(mcp, "TOKEN", ""):
+            self.assertFalse(mcp.authorized("", ""))
+
+
+class PipelineTests(unittest.TestCase):
+    def setUp(self):
+        store.init()
+
+    def test_plan_groups_copies_and_preview_writes_nothing(self):
+        files = [
+            {"file_id": "3864", "title": "1904 Hardie St - D&S Biannual Walkthrough inspection-completed-10_1_2026.pdf",
+             "created": "2026-10-02 00:03:28"},
+            {"file_id": "3866", "title": "1904 Hardie St - D&S Biannual Walkthrough inspection-completed-10_1_2026.pdf",
+             "created": "2026-10-02 00:03:29"},
+        ]
+        for f in files:
+            f["parsed"] = rules.parse_title(f["title"])
+        atts = {"3864": [att(3701, 7, fid=3864)], "3866": [att(3703, 4, owner=True, fid=3866)]}
+        store.set("sharing_mode", "preview")
+        with mock.patch.object(pipeline.rv, "configured", return_value=True), \
+             mock.patch.object(pipeline.rv, "inspection_files", return_value=files), \
+             mock.patch.object(pipeline.rv, "attachments", side_effect=lambda fid: atts[fid]), \
+             mock.patch.object(pipeline.rv, "set_sharing") as setter:
+            out = pipeline.run_sharing(full=True)
+        self.assertEqual(out["changes"], 2)
+        setter.assert_not_called()
+
+    def test_live_applies_and_verifies(self):
+        files = [{"file_id": "3768", "title": "1010 Idlewood Dr - D&S Move-in inspection-approved-9_26_2026.pdf"},
+                 {"file_id": "3769", "title": "1010 Idlewood Dr - D&S Move-in inspection-approved-9_26_2026.pdf"}]
+        for f in files:
+            f["parsed"] = rules.parse_title(f["title"])
+        atts = {"3768": [att(3612, 7, fid=3768)], "3769": [att(3613, 4, fid=3769)]}
+        store.set("sharing_mode", "live")
+        store.set("share_path", "POST /files/attachments/{id}")
+        try:
+            with mock.patch.object(pipeline.rv, "configured", return_value=True), \
+                 mock.patch.object(pipeline.rv, "inspection_files", return_value=files), \
+                 mock.patch.object(pipeline.rv, "attachments", side_effect=lambda fid: atts[fid]), \
+                 mock.patch.object(pipeline.rv, "set_sharing") as setter, \
+                 mock.patch.object(pipeline.rv, "verify", return_value=True):
+                out = pipeline.run_sharing(full=True)
+            setter.assert_called_once_with("3613", True, True)
+            self.assertEqual(out["done"], 1)
+        finally:
+            store.set("sharing_mode", "preview")
+            store.set("share_path", "")
+
+
+class AppTests(unittest.TestCase):
+    def test_routes(self):
+        import app as hub
+        c = hub.app.test_client()
+        self.assertEqual(c.get("/inspections/").status_code, 200)
+        self.assertEqual(c.get("/inspections/api/status").status_code, 200)
+        self.assertEqual(c.post("/inspections/mcp/wrong", json={}).status_code, 401)
+        self.assertIn(b"Inspections", c.get("/").data)
+
+
+if __name__ == "__main__":
+    unittest.main()

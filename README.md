@@ -237,3 +237,42 @@ work outside Rentvine too (manual entry).
 - **Photos**: upload job photos (HEIC works); they print 4 per page after the invoice.
 - Invoices, vendors and photos are stored on the Render disk (`INVOICES_DB`, photos in
   `invoice_photos/` beside it) and listed at `/invoices/` to reopen, edit or re-download.
+
+## Inspections (/inspections/)
+RentCheck report automation. Code in `tools/inspections/`; the rules live in `rules.py`.
+
+**1. Flag alerts (RentCheck -> Slack #maintenance).** Each finished inspection (Completed or Approved) is checked
+once. If any item is rated Poor (red) or Fair (orange), has a comment, or has a maintenance flag, one message
+posts to #maintenance with @channel, grouped by room, linking to the report. Alerts start from the day they're
+first switched on, so old reports don't flood the channel. "Preview alerts" shows what would post, sending nothing.
+
+**2. Report sharing (Rentvine portals).** RentCheck syncs each report PDF to the unit, plus a copy on the lease
+when there is one. The rule:
+- Move-in / move-out (tenant-conducted): the **lease** copy is shared with the owner and the tenant.
+- Agent inspections (biannual walkthrough, new vacant, new occupied, turn, anything else): the **unit** copy
+  is shared with the owner only.
+- The other copy is unshared, so a report never shows twice. Drafts (submitted for review) are never shared.
+- Rentvine's notification email is never sent.
+
+Sharing mode is a dashboard switch: Off, Preview (shows what would change, writes nothing) or Live. Live needs
+the Rentvine sharing endpoint confirmed first: changing an attachment's sharing isn't in Rentvine's public API
+yet, so `POST /inspections/api/share-path/test` tries it on one test file, confirms by re-reading, and saves it
+(or set `RENTVINE_SHARE_PATH`, e.g. `POST /files/attachments/{id}`). Every change is logged with before/after.
+
+**3. MCP for Claude.** `/inspections/mcp/<INSPECTIONS_MCP_TOKEN>` (Streamable HTTP, JSON responses). Tools:
+recent_inspections, inspection_flags, inspection_answers, sharing_check, fix_sharing, run_now,
+automation_status, rentcheck_get (read-only). Add the full URL in Claude as a custom connector; treat it like a
+password. The hub's password gate skips this path because it checks its own token.
+
+**Hourly run.** A background thread runs everything hourly when "Run every hour" is on (dashboard). The
+dashboard's activity log shows every run, alert, sharing change and error.
+
+Env: `RENTCHECK_APP_ID`, `RENTCHECK_APP_SECRET` (RentCheck > Settings > Integrations > RentCheck REST API),
+`SLACK_BOT_TOKEN` (the "D&S Tools Hub" Slack app, scopes chat:write + chat:write.public),
+`SLACK_MAINTENANCE_CHANNEL` (default C0BJRTVQSH5), `INSPECTIONS_MCP_TOKEN`, `INSPECTIONS_DB`.
+Setup checks: `/inspections/api/rentcheck/probe?path=/v3/inspections` and `/inspections/api/rentvine/probe?path=/files`.
+Tests: `python -m unittest tools.inspections.test_inspections`.
+
+Next: new-property inspections (D&S New Vacant / New Occupied) -> filter sizes and locations, water shutoff,
+HVAC and water heater fuel into the unit's Rentvine custom fields, and appliances with serial numbers, through a
+review screen first.

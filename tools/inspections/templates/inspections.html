@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% block title %}Inspections — Doss &amp; Spaulding{% endblock %}
+{% block nav %}<a href="/">All tools</a>{% endblock %}
+{% block style %}
+  main{max-width:1040px}
+  h1{font-size:22px;margin:4px 0 2px}
+  .sub{color:var(--gray);font-size:13px;margin:0 0 16px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+  .card h2{font-size:15px;margin:0 0 10px}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:13px;background:#fbfaf7}
+  .dot{width:9px;height:9px;border-radius:50%;background:#bbb}
+  .dot.ok{background:#2e7d32}.dot.bad{background:#c62828}.dot.warn{background:#d98b1c}
+  button,.btn{background:var(--accent);color:#fff;border:0;border-radius:7px;padding:8px 13px;font-weight:600;font-size:13px;cursor:pointer}
+  button.sec{background:#fff;color:var(--accent-dark);border:1px solid var(--accent)}
+  button:disabled{opacity:.45;cursor:default}
+  select,input[type=text]{border:1px solid var(--line);border-radius:7px;padding:7px 9px;font-size:13px}
+  label.sw{display:flex;align-items:center;gap:8px;font-size:13px;margin-right:14px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--gray);font-weight:600;font-size:12px}
+  .err{color:#c62828}.muted{color:var(--gray)}
+  .job{font-size:13px;margin-top:10px;min-height:18px}
+  pre{white-space:pre-wrap;background:#fbfaf7;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px;max-height:380px;overflow:auto}
+  .tag{font-size:11px;border-radius:5px;padding:1px 6px;background:var(--sub);color:var(--accent-dark);font-weight:600}
+  .chg{font-size:12px}
+  .help{font-size:12px;color:var(--gray);margin-top:6px}
+{% endblock %}
+{% block content %}
+<h1>Inspections</h1>
+<p class="sub">RentCheck reports: flag alerts to #maintenance, owner and tenant sharing in Rentvine, and everything the automation did.</p>
+
+<div class="card">
+  <h2>Connections</h2>
+  <div class="row" id="conn"></div>
+  <div class="help" id="lastrun"></div>
+</div>
+
+<div class="card">
+  <h2>Switches</h2>
+  <div class="row">
+    <label class="sw"><input type="checkbox" id="autorun"> Run every hour</label>
+    <label class="sw"><input type="checkbox" id="alerts"> Post flag alerts to #maintenance</label>
+    <label class="sw">Report sharing
+      <select id="sharing_mode"><option value="off">Off</option><option value="preview">Preview (no changes)</option><option value="live">Live</option></select>
+    </label>
+  </div>
+  <div class="help">Sharing rule: move-in and move-out reports are shared from the <b>lease</b> with the owner and tenant. Agent inspections (walkthroughs, new vacant, new occupied, turns) are shared from the <b>unit</b> with the owner only. Drafts are never shared. Rentvine's notification emails stay off.</div>
+</div>
+
+<div class="card">
+  <h2>Actions</h2>
+  <div class="row">
+    <button id="runBtn">Run now</button>
+    <button class="sec" id="alertPrev">Preview alerts (last 7 days)</button>
+    <button class="sec" id="slackTest">Send Slack test</button>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <input type="text" id="addr" placeholder="Address (blank = every report)" style="min-width:260px">
+    <button class="sec" id="sharePrev">Check sharing</button>
+    <button id="shareFix">Fix sharing</button>
+  </div>
+  <div class="job" id="job"></div>
+  <div id="result"></div>
+</div>
+
+<div class="card">
+  <h2>Activity</h2>
+  <table><thead><tr><th style="width:150px">When</th><th style="width:80px">What</th><th>Details</th></tr></thead>
+  <tbody id="events"></tbody></table>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+let polling = null, lastJobKey = null;
+const fmt = t => { if(!t) return ""; const d = new Date(t.endsWith("Z")||t.includes("+")?t:t+"Z"); return d.toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}); };
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function api(path, body){
+  const r = await fetch("/inspections/api/" + path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const d = await r.json().catch(()=>({}));
+  if(!r.ok && d.error) throw new Error(d.error);
+  return d;
+}
+
+function pill(ok, label, warn){ return `<span class="pill"><span class="dot ${ok?"ok":(warn?"warn":"bad")}"></span>${label}</span>`; }
+
+async function load(){
+  const s = await api("status");
+  $("#conn").innerHTML = pill(s.rentcheck, "RentCheck") + pill(s.rentvine, "Rentvine") + pill(s.slack, "Slack #maintenance")
+    + pill(!!s.share_path, s.share_path ? "Sharing endpoint confirmed" : "Sharing endpoint not confirmed", true)
+    + pill(s.persistent, s.persistent ? "Saved to disk" : "Not saved (no disk)", true);
+  const st = s.settings;
+  $("#lastrun").textContent = st.last_run ? "Last run: " + fmt(st.last_run) : "Hasn't run yet.";
+  $("#autorun").checked = st.autorun === "1";
+  $("#alerts").checked = st.alerts === "1";
+  $("#sharing_mode").value = st.sharing_mode;
+  $("#shareFix").disabled = st.sharing_mode !== "live";
+  $("#events").innerHTML = (s.events||[]).map(e => `<tr><td>${fmt(e.ts)}</td><td><span class="tag">${esc(e.kind)}</span></td><td class="${e.ok?"":"err"}">${esc(e.summary)}</td></tr>`).join("") || `<tr><td colspan=3 class="muted">Nothing yet.</td></tr>`;
+  showJob(s.job);
+}
+
+function showJob(j){
+  if(!j || !j.kind){ $("#job").textContent = ""; return; }
+  if(!j.done){ $("#job").innerHTML = `<b>${esc(j.kind)}</b>: ${esc(j.progress)}…`; if(!polling) polling = setInterval(pollJob, 2500); return; }
+  $("#job").innerHTML = j.error ? `<span class="err"><b>${esc(j.kind)}</b> failed: ${esc(j.error)}</span>` : `<b>${esc(j.kind)}</b> finished.`;
+  const key = j.kind + j.started;
+  if(key !== lastJobKey){ lastJobKey = key; renderResult(j.kind, j.result); }
+}
+
+async function pollJob(){
+  const j = await api("job");
+  showJob(j);
+  if(j.done){ clearInterval(polling); polling = null; load(); }
+}
+
+function renderPlan(rows){
+  if(!rows || !rows.length) return `<p class="muted">Nothing to change. Every report already follows the rule.</p>`;
+  const yn = (a,b) => a===b ? (b?"yes":"no") : `${a?"yes":"no"} → <b>${b?"yes":"no"}</b>`;
+  return `<table><thead><tr><th>Report</th><th>Copy</th><th>Owner</th><th>Tenant</th></tr></thead><tbody>` +
+    rows.map(p => p.changes.map((c,i) => `<tr><td>${i?"":esc(p.title)}${(!i && p.notes.length)?`<div class="help">${esc(p.notes.join(" "))}</div>`:""}</td><td class="chg">${esc(c.on)}</td><td class="chg">${yn(c.owner[0],c.owner[1])}</td><td class="chg">${yn(c.tenant[0],c.tenant[1])}</td></tr>`).join("")
+      || `<tr><td>${esc(p.title)}<div class="help">${esc(p.notes.join(" "))}</div></td><td></td><td></td><td></td></tr>`).join("") + `</tbody></table>`;
+}
+
+function renderResult(kind, r){
+  if(!r){ $("#result").innerHTML = ""; return; }
+  let h = "";
+  if(kind === "sharing preview"){
+    h = `<p>${r.reports} reports checked, <b>${r.changes}</b> sharing change${r.changes==1?"":"s"} needed.</p>` + renderPlan(r.plan);
+  } else if(kind === "alert preview"){
+    if(r.skipped) h = `<p class="muted">${esc(r.skipped)}</p>`;
+    else h = `<p>${(r.previews||[]).length} inspection${(r.previews||[]).length==1?"":"s"} would post (nothing was sent):</p>` +
+      (r.previews||[]).map(p => `<pre>${esc(p.items.length ? p.text : "(no flagged items) " + (p.inspection.address||""))}</pre>`).join("") +
+      ((r.errors||[]).length ? `<p class="err">${esc(r.errors.join(" | "))}</p>` : "");
+  } else {
+    h = `<pre>${esc(JSON.stringify(r, null, 1))}</pre>`;
+    if(r.plan) h = renderPlan(r.plan) + h;
+  }
+  $("#result").innerHTML = h;
+}
+
+async function start(path, body){
+  try{ await api(path, body || {}); $("#result").innerHTML = ""; pollJob(); if(!polling) polling = setInterval(pollJob, 2500); }
+  catch(e){ $("#job").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+
+async function setting(k, v){
+  try{ await api("settings", {[k]: v}); } catch(e){ alertBox(e.message); }
+  load();
+}
+function alertBox(m){ $("#job").innerHTML = `<span class="err">${esc(m)}</span>`; }
+
+$("#autorun").onchange = e => setting("autorun", e.target.checked ? "1" : "0");
+$("#alerts").onchange = e => setting("alerts", e.target.checked ? "1" : "0");
+$("#sharing_mode").onchange = e => setting("sharing_mode", e.target.value);
+$("#runBtn").onclick = () => start("run");
+$("#alertPrev").onclick = () => start("alerts/preview", {days: 7});
+$("#sharePrev").onclick = () => start("sharing/preview", {address: $("#addr").value.trim()});
+$("#shareFix").onclick = () => {
+  const a = $("#addr").value.trim();
+  const msg = a ? `Apply the sharing rule to every report at "${a}"?` : "Apply the sharing rule to EVERY RentCheck report in Rentvine? (No emails are sent.)";
+  $("#job").innerHTML = `${esc(msg)} <button id="yes">Yes, fix it</button> <button class="sec" id="no">Cancel</button>`;
+  $("#yes").onclick = () => start("sharing/apply", {address: a});
+  $("#no").onclick = () => { $("#job").textContent = ""; };
+};
+$("#slackTest").onclick = async () => {
+  try{ await api("slack/test", {}); $("#job").textContent = "Test message sent to #maintenance."; }
+  catch(e){ alertBox(e.message); }
+  load();
+};
+load();
+</script>
+{% endblock %}

@@ -1,0 +1,186 @@
+"""Inspections (/inspections/): RentCheck report automation.
+
+  1. Flag alerts: every finished RentCheck inspection with Poor/Fair items, comments or maintenance flags
+     posts once to Slack #maintenance with @channel.
+  2. Report sharing: RentCheck's synced PDFs get shared in Rentvine by the D&S rule (see rules.py), with
+     Rentvine's notification emails off.
+  3. MCP endpoint (/inspections/mcp/<token>) so Claude can read inspections and run the same actions.
+  (Next: new-property data -> Rentvine unit custom fields and appliances, with a review screen.)
+
+Everything runs from the dashboard first. The hourly run and live sharing are switches on the dashboard,
+off/preview until each piece is confirmed on the live accounts.
+"""
+from flask import Blueprint, request, jsonify, render_template, Response
+from . import store, pipeline, rentcheck, rv, slack, mcp
+
+bp = Blueprint("inspections", __name__, url_prefix="/inspections", template_folder="templates")
+
+META = {"name": "Inspections",
+        "desc": "RentCheck reports: flag alerts to #maintenance, owner/tenant sharing in Rentvine, and the "
+                "activity log.",
+        "url": "/inspections/", "group": "Maintenance & Turns", "icon": "\U0001F50E", "ready": True}
+
+store.init()
+pipeline.start_scheduler()
+
+
+def _err(e, code=400):
+    return jsonify({"error": str(e)}), code
+
+
+@bp.route("/")
+def page():
+    return render_template("inspections.html")
+
+
+@bp.route("/api/status")
+def api_status():
+    st = pipeline.status()
+    st["events"] = store.events(limit=int(request.args.get("limit", 80)))
+    st["alerts"] = store.recent_alerts(30)
+    st["shares"] = store.recent_shares(60)
+    return jsonify(st)
+
+
+@bp.route("/api/settings", methods=["POST"])
+def api_settings():
+    d = request.get_json(silent=True) or {}
+    allowed = {"autorun": ("0", "1"), "alerts": ("0", "1"), "sharing_mode": ("off", "preview", "live")}
+    changed = []
+    for k, ok in allowed.items():
+        if k in d:
+            v = str(d[k])
+            if v not in ok:
+                return _err("%s must be one of %s" % (k, ", ".join(ok)))
+            if k == "sharing_mode" and v == "live" and not rv.share_path():
+                return _err("Confirm the Rentvine sharing endpoint on a test file before going live.")
+            store.set(k, v)
+            changed.append("%s=%s" % (k, v))
+    if changed:
+        store.log("settings", "Changed " + ", ".join(changed))
+    return jsonify(store.all_settings())
+
+
+@bp.route("/api/job")
+def api_job():
+    return jsonify(pipeline.job_status())
+
+
+@bp.route("/api/run", methods=["POST"])
+def api_run():
+    full = bool((request.get_json(silent=True) or {}).get("full_sharing"))
+    ok = pipeline.start_job("run", lambda progress: pipeline.run_once("dashboard", full_sharing=full))
+    return jsonify({"started": ok}), (200 if ok else 409)
+
+
+@bp.route("/api/sharing/preview", methods=["POST"])
+def api_sharing_preview():
+    addr = (request.get_json(silent=True) or {}).get("address") or None
+
+    def job(progress):
+        plan = pipeline.plan_sharing(address=addr, progress=progress)
+        res = {"reports": plan["reports"], "files": plan["files"], "changes": plan["changes"],
+               "plan": pipeline._compact(plan)}
+        store.log("sharing", "Checked %d reports%s: %d sharing change%s needed" % (
+            plan["reports"], (" at " + addr) if addr else "", plan["changes"], "" if plan["changes"] == 1 else "s"))
+        return res
+    ok = pipeline.start_job("sharing preview", job)
+    return jsonify({"started": ok}), (200 if ok else 409)
+
+
+@bp.route("/api/sharing/apply", methods=["POST"])
+def api_sharing_apply():
+    addr = (request.get_json(silent=True) or {}).get("address") or None
+    if store.get("sharing_mode") != "live":
+        return _err("Switch sharing to live first.")
+    ok = pipeline.start_job("sharing fix", lambda progress: pipeline.run_sharing(
+        full=not addr, address=addr, progress=progress))
+    return jsonify({"started": ok}), (200 if ok else 409)
+
+
+@bp.route("/api/alerts/preview", methods=["POST"])
+def api_alerts_preview():
+    days = int((request.get_json(silent=True) or {}).get("days") or 7)
+
+    def job(progress):
+        progress("Reading RentCheck")
+        # A preview looks back `days` regardless of the go-live date, and posts nothing.
+        return pipeline.run_alerts(days=days, dry=True, since_override="2000-01-01")
+    ok = pipeline.start_job("alert preview", job)
+    return jsonify({"started": ok}), (200 if ok else 409)
+
+
+@bp.route("/api/slack/test", methods=["POST"])
+def api_slack_test():
+    try:
+        ts = slack.test_message()
+        store.log("slack", "Sent a test message to #maintenance")
+        return jsonify({"ok": True, "ts": ts})
+    except Exception as e:
+        store.log("slack", "Slack test failed: %s" % e, ok=False)
+        return _err(e)
+
+
+@bp.route("/api/share-path/test", methods=["POST"])
+def api_share_path_test():
+    """Find the Rentvine endpoint that changes an attachment's sharing, on one test file, and save it.
+
+    Body: {file_id, attachment_id, owner: bool, tenant: bool, path?: "POST /files/attachments/{id}"}
+    Tries the given path (or each candidate) until a re-read shows the requested sharing.
+    """
+    d = request.get_json(silent=True) or {}
+    try:
+        fid, aid = int(d["file_id"]), int(d["attachment_id"])
+    except (KeyError, TypeError, ValueError):
+        return _err("file_id and attachment_id are required")
+    owner, tenant = bool(d.get("owner")), bool(d.get("tenant"))
+    tried = []
+    for spec in ([d["path"]] if d.get("path") else list(rv.CANDIDATE_PATHS)):
+        try:
+            rv.set_sharing(aid, owner, tenant, path=spec)
+            if rv.verify(aid, fid, owner, tenant):
+                store.set("share_path", spec)
+                store.log("sharing", "Confirmed the Rentvine sharing endpoint (%s) on file %s" % (spec, fid))
+                return jsonify({"ok": True, "path": spec, "tried": tried})
+            tried.append({"path": spec, "result": "accepted but sharing didn't change"})
+        except Exception as e:
+            tried.append({"path": spec, "result": str(e)[:200]})
+    return jsonify({"ok": False, "tried": tried}), 400
+
+
+@bp.route("/api/rentcheck/probe")
+def api_rentcheck_probe():
+    params = {k: v for k, v in request.args.items() if k != "path"}
+    try:
+        return jsonify(rentcheck.probe(request.args.get("path", ""), params))
+    except Exception as e:
+        return _err(e)
+
+
+@bp.route("/api/rentvine/probe")
+def api_rentvine_probe():
+    params = {k: v for k, v in request.args.items() if k != "path"}
+    try:
+        return jsonify(rv.probe(request.args.get("path", ""), params))
+    except Exception as e:
+        return _err(e)
+
+
+# ---------- MCP (exempt from the hub's password gate; authenticated by its own token) ----------
+@bp.route("/mcp", methods=["GET", "POST", "DELETE"])
+@bp.route("/mcp/<token>", methods=["GET", "POST", "DELETE"])
+def mcp_endpoint(token=None):
+    if not mcp.authorized(token, request.headers.get("Authorization", "")):
+        return jsonify({"error": "unauthorized"}), 401
+    if request.method != "POST":
+        return Response(status=405, headers={"Allow": "POST"})
+    body = request.get_json(silent=True)
+    if body is None:
+        return jsonify({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}), 400
+    if isinstance(body, list):
+        out = [r for r in (mcp.handle(m) for m in body if isinstance(m, dict)) if r is not None]
+        return (jsonify(out), 200) if out else Response(status=202)
+    res = mcp.handle(body)
+    if res is None:
+        return Response(status=202)
+    return jsonify(res)

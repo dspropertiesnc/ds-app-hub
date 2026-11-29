@@ -1,0 +1,138 @@
+"""Inspections state (SQLite on the Render disk, next to the other tools' databases).
+
+Tables:
+  settings  - switches the dashboard can flip without a redeploy (autorun, sharing mode, alerts on)
+  events    - the activity log shown on the dashboard and through the MCP (runs, alerts, shares, errors)
+  alerts    - one row per RentCheck inspection already posted to Slack, so nothing posts twice
+  shares    - every sharing change made in Rentvine, with before/after, for audit and undo
+"""
+import os, json, sqlite3, tempfile, datetime, threading
+
+
+def _default_path():
+    if os.getenv("INSPECTIONS_DB"):
+        return os.getenv("INSPECTIONS_DB")
+    if os.getenv("RENEWALS_DB"):
+        return os.path.join(os.path.dirname(os.getenv("RENEWALS_DB")), "inspections.db")
+    return os.path.join(tempfile.gettempdir(), "inspections.db")
+
+
+DB_PATH = _default_path()
+_lock = threading.Lock()
+
+DEFAULTS = {
+    "autorun": "0",            # hourly background run on/off
+    "sharing_mode": "preview",  # off | preview | live
+    "alerts": "1",              # post flag alerts to Slack
+    "alerts_since": "",         # only alert on inspections completed on/after this date (set at first run)
+    "share_path": "",           # Rentvine endpoint confirmed for changing an attachment's sharing
+}
+
+
+def _conn():
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+    c = sqlite3.connect(DB_PATH, timeout=15)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def _now():
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def init():
+    with _lock, _conn() as c:
+        c.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
+        c.execute("""CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, kind TEXT, ok INTEGER,
+            ref TEXT, summary TEXT, detail TEXT)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS alerts (
+            inspection_id TEXT PRIMARY KEY, ts TEXT, address TEXT, template TEXT, items INTEGER,
+            slack_ts TEXT)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS shares (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, file_id TEXT, attachment_id TEXT,
+            title TEXT, object_type_id INTEGER, owner_was INTEGER, tenant_was INTEGER,
+            owner INTEGER, tenant INTEGER, ok INTEGER, error TEXT)""")
+        c.execute("CREATE INDEX IF NOT EXISTS events_ts ON events(ts)")
+
+
+def persistent():
+    return bool(os.getenv("INSPECTIONS_DB") or os.getenv("RENEWALS_DB"))
+
+
+# ---------- settings ----------
+def get(key):
+    with _conn() as c:
+        r = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return r["value"] if r else DEFAULTS.get(key, "")
+
+
+def set(key, value):
+    with _lock, _conn() as c:
+        c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                  (key, str(value)))
+
+
+def all_settings():
+    out = dict(DEFAULTS)
+    with _conn() as c:
+        for r in c.execute("SELECT key, value FROM settings"):
+            out[r["key"]] = r["value"]
+    return out
+
+
+# ---------- events ----------
+def log(kind, summary, ok=True, ref="", detail=None):
+    with _lock, _conn() as c:
+        c.execute("INSERT INTO events(ts,kind,ok,ref,summary,detail) VALUES(?,?,?,?,?,?)",
+                  (_now(), kind, 1 if ok else 0, str(ref or ""), summary[:500],
+                   json.dumps(detail)[:20000] if detail is not None else None))
+        c.execute("DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY id DESC LIMIT 2000)")
+
+
+def events(limit=100, kind=None):
+    q, args = "SELECT * FROM events", []
+    if kind:
+        q += " WHERE kind=?"; args.append(kind)
+    q += " ORDER BY id DESC LIMIT ?"; args.append(int(limit))
+    with _conn() as c:
+        rows = [dict(r) for r in c.execute(q, args)]
+    for r in rows:
+        r["ok"] = bool(r["ok"])
+        try:
+            r["detail"] = json.loads(r["detail"]) if r["detail"] else None
+        except ValueError:
+            pass
+    return rows
+
+
+# ---------- alerts ----------
+def alerted(inspection_id):
+    with _conn() as c:
+        return c.execute("SELECT 1 FROM alerts WHERE inspection_id=?", (str(inspection_id),)).fetchone() is not None
+
+
+def mark_alerted(inspection_id, address, template, items, slack_ts=""):
+    with _lock, _conn() as c:
+        c.execute("INSERT OR REPLACE INTO alerts VALUES(?,?,?,?,?,?)",
+                  (str(inspection_id), _now(), address, template, int(items), slack_ts or ""))
+
+
+def recent_alerts(limit=50):
+    with _conn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM alerts ORDER BY ts DESC LIMIT ?", (int(limit),))]
+
+
+# ---------- shares ----------
+def record_share(change, title, ok, error=""):
+    with _lock, _conn() as c:
+        c.execute("""INSERT INTO shares(ts,file_id,attachment_id,title,object_type_id,owner_was,tenant_was,
+                     owner,tenant,ok,error) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                  (_now(), str(change.get("file_id")), str(change["attachment_id"]), title,
+                   int(change.get("object_type_id") or 0), int(change["owner_was"]), int(change["tenant_was"]),
+                   int(change["owner"]), int(change["tenant"]), 1 if ok else 0, error[:500]))
+
+
+def recent_shares(limit=100):
+    with _conn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM shares ORDER BY id DESC LIMIT ?", (int(limit),))]
