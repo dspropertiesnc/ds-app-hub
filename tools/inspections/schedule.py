@@ -4,7 +4,8 @@ Cadence (John, Nov 29 2026):
   - Lease of 18 months or less (the 12-month leases): a walkthrough 90 days after the lease starts and
     90 days before it ends.
   - Month-to-month, or a lease longer than 18 months: every 6 months from the last inspection.
-  - 1560 NC Hwy 68 (commercial): once a year. Other once-a-year properties: INSPECTIONS_ANNUAL (comma-
+  - 1560 NC Hwy 68 (commercial): once a year.
+  - Room-for-rent units (unit name contains "Room") aren't inspected and don't appear. Other once-a-year properties: INSPECTIONS_ANNUAL (comma-
     separated address fragments).
 
 "Last inspection" counts agent-conducted RentCheck inspections only (walkthroughs, new occupied, etc.), read
@@ -17,6 +18,9 @@ lease (type, name, weight), the number of people on the lease, and lease dates.
 """
 import os, re, json, datetime, threading
 from . import rv, rules, store
+
+# Room-for-rent units aren't inspected (John, Nov 29 2026): any unit whose name says "Room".
+SKIP_UNITS = re.compile(os.getenv("INSPECTIONS_SKIP_UNITS", r"\broom\b"), re.I)
 
 WINDOW = 45          # an inspection within 45 days before a checkpoint satisfies it
 SOON = 30            # "due soon" when the next checkpoint is within 30 days
@@ -189,6 +193,8 @@ def build(progress=None):
             progress("Reading lease %d of %d" % (i + 1, len(leases)))
         lease, unit, prop = L["lease"], L["unit"], L["property"]
         label = _unit_label(unit, prop)
+        if SKIP_UNITS.search(" ".join([unit.get("name") or "", unit.get("address2") or "", label])):
+            continue
         key = norm_address(label)
         street = norm_address(unit.get("address") or prop.get("address") or "")
         own = set(hist.get(key, set()))

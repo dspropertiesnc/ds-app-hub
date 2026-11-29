@@ -276,7 +276,7 @@ Tests: `python -m unittest tools.inspections.test_inspections`.
 **Inspection Schedule (/inspections/schedule).** Every current lease (active or pending), overdue and due-soon
 first. Cadence: leases of 18 months or less get a walkthrough 90 days after the start and 90 days before the end;
 month-to-month and longer leases every 6 months from the last inspection; `INSPECTIONS_ANNUAL` properties (1560 NC
-Hwy 68) once a year. "Last inspection" = agent-conducted RentCheck reports synced to Rentvine (move-in/out reports
+Hwy 68) once a year; room-for-rent units (unit name contains "Room", `INSPECTIONS_SKIP_UNITS`) are left off. "Last inspection" = agent-conducted RentCheck reports synced to Rentvine (move-in/out reports
 don't count); an inspection within 45 days before a checkpoint satisfies it. Click a row for tenants and contact
 info, pets on the lease (type, name, weight; "no pets" means key entry is an option with notice), number of people
 on the lease (tenants + listed occupants), lease dates, recent inspections and inspector notes (e.g. an

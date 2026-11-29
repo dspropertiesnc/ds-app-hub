@@ -282,7 +282,9 @@ class ScheduleTests(unittest.TestCase):
             {"lease": {"leaseID": "221", "primaryLeaseStatusID": "1", "startDate": "2026-12-01", "endDate": "2027-11-30",
                        "isMonthToMonth": "0"},
              "unit": {"unitID": "169", "address": "1401 Pebble Drive", "city": "Greensboro"}, "property": {}},
-            {"lease": {"leaseID": "5", "primaryLeaseStatusID": "3"}, "unit": {}, "property": {}}]}
+            {"lease": {"leaseID": "5", "primaryLeaseStatusID": "3"}, "unit": {}, "property": {}},
+            {"lease": {"leaseID": "77", "primaryLeaseStatusID": "2", "startDate": "2026-08-14", "endDate": "2027-08-13"},
+             "unit": {"unitID": "90", "address": "1715 W Market St", "name": "Room 3"}, "property": {}}]}
         detail = {"tenants": [{"contact": {"name": "Shay S", "email": "s@x.com", "phone": "3365550101"},
                                "leaseTenant": {"isPrimary": "1", "isActive": "1", "isCosigner": "0"}},
                               {"contact": {"name": "Nofar S", "email": "n@x.com", "phone": ""},
