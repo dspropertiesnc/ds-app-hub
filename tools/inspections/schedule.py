@@ -24,7 +24,7 @@ from . import rv, rules, store
 # Room-for-rent units aren't inspected (John, Nov 29 2026): any unit whose name says "Room".
 SKIP_UNITS = re.compile(os.getenv("INSPECTIONS_SKIP_UNITS", r"\broom\b"), re.I)
 
-WINDOW = 45          # an inspection within 45 days before a checkpoint satisfies it
+WINDOW = 60          # an inspection within 60 days before a checkpoint satisfies it
 SOON = 30            # "due soon" when the next checkpoint is within 30 days
 ANNUAL = [a.strip().lower() for a in os.getenv("INSPECTIONS_ANNUAL", "1560 NC Highway 68,1560 NC Hwy 68").split(",")
           if a.strip()]
