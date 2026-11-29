@@ -59,6 +59,12 @@ services:
         sync: false          # "D&S Tools Hub" Slack app > OAuth & Permissions > Bot User OAuth Token
       - key: SLACK_MAINTENANCE_CHANNEL
         value: C0BJRTVQSH5   # #maintenance
+      - key: QUO_API_KEY
+        sync: false          # Quo > Settings > API; texts tenants from the Inspection Schedule
+      - key: QUO_MAINTENANCE_LINE
+        value: PNm4wCbAJS    # Quo "Maintenance & Inspections" line, (336) 810-1822
+      - key: INSPECTIONS_ANNUAL
+        value: "1560 NC Highway 68,1560 NC Hwy 68"   # properties inspected once a year (comma-separated)
       - key: INSPECTIONS_MCP_TOKEN
         sync: false          # long random string; the Claude connector URL is /inspections/mcp/<this>
       - key: INSPECTIONS_DB

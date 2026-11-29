@@ -54,6 +54,9 @@ def init():
             title TEXT, object_type_id INTEGER, owner_was INTEGER, tenant_was INTEGER,
             owner INTEGER, tenant INTEGER, ok INTEGER, error TEXT)""")
         c.execute("CREATE INDEX IF NOT EXISTS events_ts ON events(ts)")
+        c.execute("""CREATE TABLE IF NOT EXISTS notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, lease_id TEXT, address TEXT, kind TEXT,
+            text TEXT, author TEXT)""")
 
 
 def persistent():
@@ -136,3 +139,27 @@ def record_share(change, title, ok, error=""):
 def recent_shares(limit=100):
     with _conn() as c:
         return [dict(r) for r in c.execute("SELECT * FROM shares ORDER BY id DESC LIMIT ?", (int(limit),))]
+
+
+# ---------- inspector / staff notes on a lease (e.g. an unauthorized pet seen on site) ----------
+NOTE_KINDS = {"unauthorized_pet": "Unauthorized pet", "access": "Access / scheduling", "note": "Note"}
+
+
+def add_note(lease_id, address, kind, text, author=""):
+    if kind not in NOTE_KINDS:
+        kind = "note"
+    with _lock, _conn() as c:
+        c.execute("INSERT INTO notes(ts,lease_id,address,kind,text,author) VALUES(?,?,?,?,?,?)",
+                  (_now(), str(lease_id), address, kind, text.strip()[:2000], (author or "").strip()[:80]))
+    log("note", "%s at %s%s: %s" % (NOTE_KINDS[kind], address, (" (" + author.strip() + ")") if author else "",
+                                     text.strip()[:200]), ref=lease_id)
+
+
+def notes_by_lease():
+    out = {}
+    with _conn() as c:
+        for r in c.execute("SELECT * FROM notes ORDER BY id DESC LIMIT 2000"):
+            d = dict(r)
+            d["label"] = NOTE_KINDS.get(d["kind"], "Note")
+            out.setdefault(d["lease_id"], []).append(d)
+    return out

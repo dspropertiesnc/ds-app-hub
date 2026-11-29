@@ -3,7 +3,7 @@
 run_once() is what the hourly background run, the dashboard's "Run now" and the MCP all call.
 Long jobs (a full sharing backfill) run in a background thread; job_status() reports progress.
 """
-import datetime, threading, time, traceback
+import datetime, json, threading, time, traceback
 from . import store, rules, rentcheck, rv, slack
 
 _run_lock = threading.Lock()
@@ -195,8 +195,26 @@ def run_once(trigger="manual", full_sharing=False):
 
 # ---------- background jobs ----------
 def job_status():
+    """The running or last job. Finished jobs are saved to disk, because the web worker restarts itself
+    every ~60 requests (gunicorn --max-requests) and in-memory state goes with it."""
     with _job_lock:
-        return dict(_job)
+        if _job["kind"]:
+            return dict(_job)
+    try:
+        saved = json.loads(store.get("job_last") or "null")
+    except ValueError:
+        saved = None
+    return saved or dict(_job)
+
+
+def _save_job():
+    try:
+        blob = json.dumps(_job, default=str)
+        if len(blob) > 2000000:
+            blob = json.dumps(dict(_job, result={"note": "Result too large to keep; rerun to see it."}))
+        store.set("job_last", blob)
+    except Exception:
+        pass
 
 
 def start_job(kind, fn):
@@ -215,9 +233,11 @@ def start_job(kind, fn):
             res = fn(progress)
             with _job_lock:
                 _job.update(result=res, done=True, progress="Done")
+                _save_job()
         except Exception as e:
             with _job_lock:
                 _job.update(error=str(e), done=True, progress="Failed")
+                _save_job()
             store.log(kind, "%s failed: %s" % (kind, e), ok=False)
 
     threading.Thread(target=runner, daemon=True).start()
@@ -225,6 +245,17 @@ def start_job(kind, fn):
 
 
 # ---------- hourly scheduler ----------
+def _refresh_schedule_if_stale(hours=12):
+    """The inspection schedule only reads Rentvine, so it rebuilds twice a day on its own."""
+    from . import schedule
+    data = schedule.load()
+    if data and data.get("built"):
+        built = datetime.datetime.fromisoformat(data["built"].rstrip("Z"))
+        if (datetime.datetime.utcnow() - built).total_seconds() < hours * 3600:
+            return
+    if rv.configured():
+        start_job("schedule", lambda progress: schedule.build(progress=progress))
+
 _sched_started = False
 
 
@@ -238,6 +269,13 @@ def start_scheduler():
     def loop():
         time.sleep(60)
         while True:
+            try:
+                _refresh_schedule_if_stale()
+            except Exception as e:
+                try:
+                    store.log("schedule", "Scheduled rebuild failed: %s" % e, ok=False)
+                except Exception:
+                    pass
             try:
                 if store.get("autorun") == "1":
                     last = store.get("last_run") or ""

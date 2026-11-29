@@ -215,6 +215,96 @@ class RentCheckAuthTests(unittest.TestCase):
             self.assertEqual(rc.missing(), "RENTCHECK_EMAIL, RENTCHECK_PASSWORD")
 
 
+class ScheduleTests(unittest.TestCase):
+    from datetime import date as D
+
+    def nd(self, start, end, mtm, insp, today, annual=False):
+        from tools.inspections import schedule as sc
+        D = self.D.fromisoformat
+        return sc.next_due(D(start) if start else None, D(end) if end else None, mtm, [D(x) for x in insp],
+                           today=D(today), annual=annual)
+
+    def test_twelve_month_first_walkthrough(self):
+        r = self.nd("2026-12-01", "2027-11-30", False, [], "2026-11-29")
+        self.assertEqual((r["due"].isoformat(), r["status"]), ("2027-03-01", "ok"))
+        self.assertIn("90 days after", r["reason"])
+
+    def test_twelve_month_overdue_then_second(self):
+        r = self.nd("2026-06-01", "2027-05-31", False, [], "2026-11-29")
+        self.assertEqual((r["due"].isoformat(), r["status"]), ("2026-08-30", "overdue"))
+        r = self.nd("2026-06-01", "2027-05-31", False, ["2026-09-10"], "2026-11-29")
+        self.assertEqual((r["due"].isoformat(), r["status"]), ("2027-03-02", "ok"))
+        r = self.nd("2026-06-01", "2027-05-31", False, ["2026-09-10"], "2027-02-10")
+        self.assertEqual(r["status"], "soon")
+
+    def test_missed_first_rolls_to_second(self):
+        r = self.nd("2026-01-01", "2026-12-31", False, [], "2026-11-29")
+        self.assertEqual(r["due"].isoformat(), "2026-10-02")
+        self.assertEqual(r["status"], "overdue")
+
+    def test_both_done(self):
+        r = self.nd("2026-01-01", "2026-12-31", False, ["2026-04-05", "2026-10-01"], "2026-11-29")
+        self.assertEqual(r["status"], "done")
+        self.assertIsNone(r["due"])
+
+    def test_month_to_month_and_long_lease(self):
+        r = self.nd("2024-03-01", "", True, ["2026-04-01"], "2026-11-29")
+        self.assertEqual((r["due"].isoformat(), r["status"]), ("2026-10-01", "overdue"))
+        r = self.nd("2026-01-01", "2027-12-31", False, ["2026-08-15"], "2026-11-29")
+        self.assertEqual(r["due"].isoformat(), "2027-02-15")
+        self.assertIn("6 months", r["reason"])
+
+    def test_annual_commercial(self):
+        r = self.nd("2025-07-01", "2030-06-30", False, ["2026-01-15"], "2026-11-29", annual=True)
+        self.assertEqual((r["due"].isoformat(), r["status"]), ("2027-01-15", "ok"))
+
+    def test_address_normalizing(self):
+        from tools.inspections import schedule as sc
+        self.assertEqual(sc.norm_address("1010 Idlewood Drive"), sc.norm_address("1010 Idlewood Dr"))
+        self.assertEqual(sc.norm_address("102 Wafco Ln, D"), "102 wafco ln d")
+        self.assertEqual(sc.norm_address("1560 NC Highway 68 N"), "1560 nc hwy 68 n")
+
+    def test_build_rows(self):
+        from tools.inspections import schedule as sc
+        files = [{"file_id": "1", "title": "1401 Pebble Drive - D&S Biannual Walkthrough inspection-completed-3_1_2027.pdf"},
+                 {"file_id": "2", "title": "1904 Hardie St - D&S Biannual Walkthrough inspection-completed-10_1_2026.pdf"},
+                 {"file_id": "3", "title": "1904 Hardie St - D&S Move-in inspection-approved-11_20_2025.pdf"}]
+        for f in files:
+            f["parsed"] = rules.parse_title(f["title"])
+        leases = {"/leases": [
+            {"lease": {"leaseID": "94", "primaryLeaseStatusID": "2", "startDate": "2025-11-16", "endDate": "2026-11-30",
+                       "isMonthToMonth": "0", "unitID": "54"},
+             "unit": {"unitID": "54", "address": "1904 Hardie St", "city": "Greensboro"}, "property": {"propertyID": "63"}},
+            {"lease": {"leaseID": "221", "primaryLeaseStatusID": "1", "startDate": "2026-12-01", "endDate": "2027-11-30",
+                       "isMonthToMonth": "0"},
+             "unit": {"unitID": "169", "address": "1401 Pebble Drive", "city": "Greensboro"}, "property": {}},
+            {"lease": {"leaseID": "5", "primaryLeaseStatusID": "3"}, "unit": {}, "property": {}}]}
+        detail = {"tenants": [{"contact": {"name": "Shay S", "email": "s@x.com", "phone": "3365550101"},
+                               "leaseTenant": {"isPrimary": "1", "isActive": "1", "isCosigner": "0"}},
+                              {"contact": {"name": "Nofar S", "email": "n@x.com", "phone": ""},
+                               "leaseTenant": {"isPrimary": "0", "isActive": "1", "isCosigner": "0"}}],
+                  "pets": [{"type": "Dog", "name": "Lilly", "weight": "50"}],
+                  "occupants": [{"name": "Child S"}]}
+
+        def fake_get(path, params=None):
+            return leases["/leases"] if path == "/leases" else detail
+        with mock.patch.object(sc.rv, "inspection_files", return_value=files), \
+             mock.patch.object(sc.rv, "_get", side_effect=fake_get), \
+             mock.patch.object(sc, "_save"):
+            out = sc.build()
+        self.assertEqual(out["units"], 2)
+        with mock.patch.object(sc, "_save") as sv, \
+             mock.patch.object(sc.rv, "inspection_files", return_value=files), \
+             mock.patch.object(sc.rv, "_get", side_effect=fake_get):
+            sc.build()
+            rows = {r["lease_id"]: r for r in sv.call_args[0][0]["rows"]}
+        hardie = rows["94"]
+        self.assertEqual(hardie["last"]["date"], "2026-10-01")          # move-in report doesn't count
+        self.assertEqual(hardie["occupant_count"], 3)
+        self.assertEqual(hardie["pets"][0]["type"], "Dog")
+        self.assertEqual(rows["221"]["lease_status"], "pending")
+
+
 class AppTests(unittest.TestCase):
     def test_routes(self):
         import app as hub
@@ -223,6 +313,13 @@ class AppTests(unittest.TestCase):
         self.assertEqual(c.get("/inspections/api/status").status_code, 200)
         self.assertEqual(c.post("/inspections/mcp/wrong", json={}).status_code, 401)
         self.assertIn(b"Inspections", c.get("/").data)
+        self.assertIn(b"Inspection Schedule", c.get("/").data)
+        self.assertEqual(c.get("/inspections/schedule").status_code, 200)
+        self.assertEqual(c.get("/inspections/api/schedule").status_code, 200)
+        r = c.post("/inspections/api/notes", json={"lease_id": "94", "address": "1904 Hardie St",
+                                                   "kind": "unauthorized_pet", "text": "Cat in back bedroom"})
+        self.assertEqual(r.get_json()["notes"][0]["label"], "Unauthorized pet")
+        self.assertEqual(c.post("/inspections/api/contact/text", json={"phones": ["3365550101"], "body": "hi"}).status_code, 400)
 
 
 if __name__ == "__main__":
