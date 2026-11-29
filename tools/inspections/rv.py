@@ -9,7 +9,7 @@ to the endpoint Rentvine's own app uses. That endpoint is set in the dashboard (
 e.g. "POST /files/attachments/{id}") once confirmed on a test file; until then, sharing runs in preview
 and writes nothing.
 """
-import os, json, base64
+import os, json, base64, time
 import urllib.request, urllib.parse, urllib.error
 from ..renewals import rentvine as base
 from . import store, rules
@@ -38,6 +38,25 @@ def _send(method, path, body):
         raise RuntimeError("Couldn't reach Rentvine: %s" % e.reason)
 
 
+_last_call = [0.0]
+
+
+def _get(path, params=None):
+    """base._get with pacing (about 4 calls a second) and backoff when Rentvine answers 429."""
+    for attempt in range(6):
+        wait = 0.25 - (time.time() - _last_call[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last_call[0] = time.time()
+        try:
+            return base._get(path, params)
+        except RuntimeError as e:
+            if "429" in str(e) and attempt < 5:
+                time.sleep(min(60, 3 * (2 ** attempt)))
+                continue
+            raise
+
+
 def _items(payload):
     return base._records(payload)
 
@@ -55,7 +74,7 @@ def inspection_files(limit=5000, since=None):
     out = []
     page = 1
     while len(out) < limit and page <= 20:
-        data = base._get("/files", {"search": " inspection-", "page": page, "pageSize": 500})
+        data = _get("/files", {"search": " inspection-", "page": page, "pageSize": 500})
         items = _items(data)
         if not items:
             break
@@ -78,7 +97,7 @@ def inspection_files(limit=5000, since=None):
 
 def attachments(file_id):
     """Every record a file is attached to, with its current sharing."""
-    d = base._get("/files/%s" % int(file_id), {"includes": "fileAttachments"})
+    d = _get("/files/%s" % int(file_id), {"includes": "fileAttachments"})
     lst = []
     if isinstance(d, dict):
         lst = d.get("fileAttachments") or (d.get("file") or {}).get("fileAttachments") or []
@@ -98,7 +117,7 @@ def probe(path, params=None):
     """Field names and a short sample of a read-only Rentvine GET, for setup checks."""
     if not path.startswith("/") or ".." in path:
         raise ValueError("path must start with /")
-    d = base._get(path, params or None)
+    d = _get(path, params or None)
     return _shape(d)
 
 
