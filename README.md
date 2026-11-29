@@ -288,3 +288,13 @@ the MCP tool `inspection_schedule`.
 Next: new-property inspections (D&S New Vacant / New Occupied) -> filter sizes and locations, water shutoff,
 HVAC and water heater fuel into the unit's Rentvine custom fields, and appliances with serial numbers, through a
 review screen first.
+
+**Move-in inspections.** "Set up the move-in automation" (Inspections page) creates a RentCheck automation: the
+D&S Move-in template goes to the current residents on the lease start date, due `MOVEIN_DUE_DAYS` (5) days later,
+for every unit. It refuses if a move-in automation already exists. Exceptions (e.g. 1401 Pebble Dr: lease starts
+12/01, move-in 01/01, due 01/05) are saved on the same page or through the chat; the hourly run pushes the new due
+date (and optional send date) onto the open RentCheck move-in inspection once it exists. RentCheck only accepts
+due-date changes before the inspection is completed.
+
+**Ask Claude.** A chat panel on both Inspections pages (`/inspections/api/chat`, the hub's `ANTHROPIC_API_KEY`,
+model `INSPECTIONS_CHAT_MODEL`). Same tools as the connector plus the move-in tools. Changes need a "yes" first.

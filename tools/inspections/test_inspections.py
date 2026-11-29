@@ -321,6 +321,87 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(rows["221"]["lease_status"], "pending")
 
 
+class MoveInTests(unittest.TestCase):
+    def setUp(self):
+        store.init()
+
+    def test_override_applies_to_open_movein(self):
+        from tools.inspections import movein
+        rows = [{"id": "abc", "inspection_status": "Scheduled", "inspection_template": {"name": "D&S Move-in"},
+                 "property": {"address": "1401 Pebble Drive", "address_2": None, "city": "Greensboro"},
+                 "effective_due_date": "2026-12-06T15:00:00.000Z"},
+                {"id": "zzz", "inspection_status": "Scheduled", "inspection_template": {"name": "D&S Biannual Walkthrough"},
+                 "property": {"address": "1401 Pebble Drive"}}]
+        with mock.patch.object(movein.rentcheck, "configured", return_value=True), \
+             mock.patch.object(movein.rentcheck, "list_inspections", return_value=rows), \
+             mock.patch.object(movein.rentcheck, "request") as req:
+            o = movein.add_override("1401 Pebble Drive", "2027-01-05", "2027-01-01", "Moving in 1/1", "John")
+        req.assert_called_once_with("PUT", "/v1/inspections/abc",
+                                    {"due_date": "2027-01-05 23:59:00", "invite_date": "2027-01-01T13:00:00.000Z"})
+        self.assertEqual(o["status"], "applied")
+
+    def test_override_waits_until_inspection_exists(self):
+        from tools.inspections import movein
+        with mock.patch.object(movein.rentcheck, "configured", return_value=True), \
+             mock.patch.object(movein.rentcheck, "list_inspections", return_value=[]), \
+             mock.patch.object(movein.rentcheck, "request") as req:
+            o = movein.add_override("9 Future Ln", "2099-01-05")
+        req.assert_not_called()
+        self.assertEqual(o["status"], "pending")
+
+    def test_create_automation(self):
+        from tools.inspections import movein
+        calls = []
+
+        def fake_request(method, path, body=None, params=None, retries=2):
+            calls.append((method, path, body))
+            return {"data": {"id": "auto1"}} if method == "POST" else {"data": {}}
+        with mock.patch.object(movein, "automations", return_value=[]), \
+             mock.patch.object(movein, "movein_template", return_value={"id": "T1", "name": "D&S Move-in"}), \
+             mock.patch.object(movein.rentcheck, "request", side_effect=fake_request):
+            out = movein.create_automation()
+        self.assertEqual(out["id"], "auto1")
+        post = calls[0][2]
+        self.assertEqual(post["trigger_type"], "lease-start")
+        self.assertEqual(post["creation_date"], {"unit": "days", "value": 0, "condition": "after", "due_date_after_days": 5})
+        self.assertEqual(post["assignment_type"], {"type": "residents", "resident_type": "current"})
+        self.assertEqual(calls[1], ("PUT", "/v1/automations/auto1", {"active": True}))
+
+    def test_refuses_duplicate_automation(self):
+        from tools.inspections import movein
+        existing = [{"trigger_type": "lease-start", "inspection_template": {"name": "D&S Move-in"}}]
+        with mock.patch.object(movein, "automations", return_value=existing):
+            with self.assertRaises(RuntimeError):
+                movein.create_automation()
+
+
+class ChatTests(unittest.TestCase):
+    def test_tool_loop_requires_confirm(self):
+        from tools.inspections import assistant
+        from types import SimpleNamespace as NS
+
+        class Block(NS):
+            def model_dump(self, exclude_none=False):
+                return {k: v for k, v in vars(self).items()}
+        replies = [
+            NS(stop_reason="tool_use", content=[Block(type="tool_use", id="t1", name="set_move_in_due_date",
+                                                      input={"address": "1401 Pebble Drive", "due_date": "2027-01-05"})]),
+            NS(stop_reason="end_turn", content=[Block(type="text", text="Should I set 1401 Pebble Drive due 1/5/27?")]),
+        ]
+        fake = mock.MagicMock()
+        fake.messages.create.side_effect = lambda **kw: replies.pop(0)
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "x"}), \
+             mock.patch("anthropic.Anthropic", return_value=fake):
+            out = assistant.chat([{"role": "user", "content": "Pebble moves in 1/1, give them until 1/5"}])
+        self.assertIn("1401 Pebble", out["reply"])
+        self.assertEqual(out["actions"], [{"tool": "set_move_in_due_date", "ok": False,
+                                           "error": "Ask the user to confirm first, then call again with confirm=true."}])
+
+    def test_mcp_lists_movein_tools(self):
+        names = [t["name"] for t in mcp.handle({"jsonrpc": "2.0", "id": 9, "method": "tools/list"})["result"]["tools"]]
+        self.assertIn("set_move_in_due_date", names)
+
+
 class AppTests(unittest.TestCase):
     def test_routes(self):
         import app as hub
@@ -331,6 +412,8 @@ class AppTests(unittest.TestCase):
         self.assertIn(b"Inspections", c.get("/").data)
         self.assertIn(b"Inspection Schedule", c.get("/").data)
         self.assertEqual(c.get("/inspections/schedule").status_code, 200)
+        self.assertIn(b"Ask Claude", c.get("/inspections/schedule").data)
+        self.assertIn(b"Move-in inspections", c.get("/inspections/").data)
         self.assertEqual(c.get("/inspections/api/schedule").status_code, 200)
         r = c.post("/inspections/api/notes", json={"lease_id": "94", "address": "1904 Hardie St",
                                                    "kind": "unauthorized_pet", "text": "Cat in back bedroom"})

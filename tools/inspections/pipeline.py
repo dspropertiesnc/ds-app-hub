@@ -174,7 +174,9 @@ def run_once(trigger="manual", full_sharing=False):
     started = time.time()
     try:
         out = {"trigger": trigger}
-        for name, fn in (("alerts", run_alerts), ("sharing", lambda: run_sharing(full=full_sharing))):
+        from . import movein
+        for name, fn in (("alerts", run_alerts), ("sharing", lambda: run_sharing(full=full_sharing)),
+                         ("movein", movein.apply_overrides)):
             try:
                 out[name] = fn()
             except Exception as e:

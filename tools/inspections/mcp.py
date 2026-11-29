@@ -183,11 +183,16 @@ def handle(msg):
         elif method == "ping":
             result = {}
         elif method == "tools/list":
-            result = {"tools": TOOLS}
+            from . import assistant
+            result = {"tools": TOOLS + assistant.EXTRA_TOOLS}
         elif method == "tools/call":
             p = msg.get("params") or {}
             try:
-                data = call(p.get("name"), p.get("arguments"))
+                from . import assistant
+                if p.get("name") in {t["name"] for t in assistant.EXTRA_TOOLS}:
+                    data = assistant._call(p.get("name"), p.get("arguments"), "Claude connector")
+                else:
+                    data = call(p.get("name"), p.get("arguments"))
                 result = {"content": [{"type": "text", "text": _text(data)}], "isError": False}
             except Exception as e:
                 result = {"content": [{"type": "text", "text": "Error: %s" % e}], "isError": True}
