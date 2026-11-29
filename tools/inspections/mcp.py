@@ -141,7 +141,8 @@ def call(name, args):
         data = schedule.load()
         if not data:
             raise ValueError("The schedule hasn't been built yet; open /inspections/schedule and refresh.")
-        rows = data["rows"]
+        skips = store.schedule_skips()
+        rows = [r for r in data["rows"] if not schedule.is_skipped(r["address"], skips)]
         st = args.get("status") or "all"
         if st != "all":
             rows = [r for r in rows if r["status"] == st]

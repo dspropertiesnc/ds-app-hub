@@ -326,6 +326,15 @@ class AppTests(unittest.TestCase):
                                                    "kind": "unauthorized_pet", "text": "Cat in back bedroom"})
         self.assertEqual(r.get_json()["notes"][0]["label"], "Unauthorized pet")
         self.assertEqual(c.post("/inspections/api/contact/text", json={"phones": ["3365550101"], "body": "hi"}).status_code, 400)
+        r = c.post("/inspections/api/schedule/skip", json={"address": "1813 Willora St", "reason": "Being sold"})
+        self.assertEqual(r.get_json()["skipped"][0]["reason"], "Being sold")
+        from tools.inspections import schedule as sc
+        self.assertTrue(sc.is_skipped("1813 Willora St, A"))
+        self.assertTrue(sc.is_skipped("1813 Willora Street"))
+        self.assertFalse(sc.is_skipped("1815 Willora St"))
+        self.assertFalse(sc.is_skipped("18130 Willora St"))
+        c.post("/inspections/api/schedule/skip", json={"address": "1813 Willora St", "undo": True})
+        self.assertFalse(sc.is_skipped("1813 Willora St"))
 
 
 if __name__ == "__main__":

@@ -5,7 +5,9 @@ Cadence (John, Nov 29 2026):
     90 days before it ends.
   - Month-to-month, or a lease longer than 18 months: every 6 months from the last inspection.
   - 1560 NC Hwy 68 (commercial): once a year.
-  - Room-for-rent units (unit name contains "Room") aren't inspected and don't appear. Other once-a-year properties: INSPECTIONS_ANNUAL (comma-
+  - Room-for-rent units (unit name contains "Room") aren't inspected and don't appear.
+  - Staff can take a unit off the schedule with a reason (e.g. 1813/1815 Willora St, being sold); it's hidden
+    until put back. Taking off "1813 Willora St" also hides its units ("1813 Willora St, A"). Other once-a-year properties: INSPECTIONS_ANNUAL (comma-
     separated address fragments).
 
 "Last inspection" counts agent-conducted RentCheck inspections only (walkthroughs, new occupied, etc.), read
@@ -264,3 +266,12 @@ def load():
             return json.load(fh)
     except (OSError, ValueError):
         return None
+
+
+def is_skipped(address, skips=None):
+    a = norm_address(address)
+    for x in (skips if skips is not None else store.schedule_skips()):
+        k = norm_address(x["address"])
+        if a == k or a.startswith(k + " "):
+            return x
+    return None
