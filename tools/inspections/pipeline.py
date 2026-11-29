@@ -168,6 +168,19 @@ def _compact(plan):
 
 
 # ---------- one full run ----------
+def _compact_run(out):
+    d = {}
+    for k, v in out.items():
+        if k == "sharing" and isinstance(v, dict) and "plan" in v:
+            continue
+        if k == "movein" and isinstance(v, dict) and "planned" in v:
+            v = dict(v, planned=[{x: r.get(x) for x in ("address", "start", "invite", "due", "action", "reason")}
+                                 for r in v["planned"]])
+        d[k] = v
+    return d
+
+
+
 def run_once(trigger="manual", full_sharing=False):
     if not _run_lock.acquire(blocking=False):
         return {"skipped": "a run is already in progress"}
@@ -176,7 +189,7 @@ def run_once(trigger="manual", full_sharing=False):
         out = {"trigger": trigger}
         from . import movein
         for name, fn in (("alerts", run_alerts), ("sharing", lambda: run_sharing(full=full_sharing)),
-                         ("movein", movein.apply_overrides)):
+                         ("movein", movein.run), ("movein_exceptions", movein.apply_overrides)):
             try:
                 out[name] = fn()
             except Exception as e:
@@ -189,7 +202,7 @@ def run_once(trigger="manual", full_sharing=False):
             trigger, a.get("posted", 0), s.get("changes", 0), "" if s.get("changes") == 1 else "s",
             s.get("mode", s.get("skipped", ""))), ok=not (a.get("errors") or s.get("failed") or a.get("error")
                                                          or s.get("error")),
-            detail={k: v for k, v in out.items() if k != "sharing" or "plan" not in v})
+            detail=_compact_run(out))
         return out
     finally:
         _run_lock.release()

@@ -29,9 +29,18 @@ EXTRA_TOOLS = [
      "description": "Cancel a pending move-in exception by its id. Requires confirm=true.",
      "inputSchema": {"type": "object", "required": ["id", "confirm"], "properties": {
          "id": {"type": "integer"}, "confirm": {"type": "boolean"}}}},
-    {"name": "move_in_automation_status",
-     "description": "Whether RentCheck's move-in automation exists and is on, and its timing.",
+    {"name": "move_in_status",
+     "description": "How move-in inspections are handled (the hub creates them in RentCheck: off/preview/live), "
+                    "the template, and the move-in inspections the hub has created.",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "upcoming_move_ins",
+     "description": "New move-ins starting in the next few days (or the last few): the send and due dates each "
+                    "move-in inspection gets, any exception, and whether it still needs creating in RentCheck.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "create_move_in_inspections",
+     "description": "Create the missing move-in inspections in RentCheck now (the ones upcoming_move_ins marks "
+                    "'create'). Requires confirm=true after the user agrees.",
+     "inputSchema": {"type": "object", "required": ["confirm"], "properties": {"confirm": {"type": "boolean"}}}},
 ]
 
 
@@ -50,8 +59,16 @@ def _call(name, args, author):
         store.update_movein_override(args["id"], "cancelled", detail="Cancelled from the chat")
         store.log("movein", "Cancelled move-in exception %s" % args["id"])
         return {"ok": True}
-    if name == "move_in_automation_status":
+    if name == "move_in_status":
         return movein.status()
+    if name == "upcoming_move_ins":
+        return movein.plan()
+    if name == "create_move_in_inspections":
+        if not args.get("confirm"):
+            raise ValueError("Ask the user to confirm first, then call again with confirm=true.")
+        r = movein.run(live=True)
+        return {k: v for k, v in r.items() if k != "planned"} | {"rows": [
+            {x: p.get(x) for x in ("address", "invite", "due", "action", "reason")} for p in r.get("planned", [])]}
     if name in ("fix_sharing",) and not args.get("confirm"):
         raise ValueError("Ask the user to confirm first, then call again with confirm=true.")
     if name == "run_now":
@@ -74,11 +91,14 @@ def _system():
         "tenants, pets, occupants), flagged items, report sharing in Rentvine, and move-in inspection exceptions.\n"
         "Rules:\n"
         "- Use the tools to look things up; don't guess addresses, dates or names.\n"
-        "- Before any change (set_move_in_due_date, cancel_move_in_exception, fix_sharing, run_now), say exactly "
+        "- Before any change (set_move_in_due_date, cancel_move_in_exception, create_move_in_inspections, "
+        "fix_sharing, run_now), say exactly "
         "what you'll do in one or two lines and wait for the user to say yes; then call the tool with confirm=true.\n"
         "- Turn relative dates into YYYY-MM-DD using today's date; if a year is ambiguous, pick the next upcoming one.\n"
-        "- Move-in default: RentCheck sends the move-in inspection on the lease start date, due 5 days later. An "
-        "exception sets a different due date (and optionally a later send date).\n"
+        "- Move-ins: the hub creates each new tenant's move-in inspection in RentCheck (full detail), sent on the "
+        "lease start date and due 5 days after the move-in date. Renewals don't get one. An exception sets a "
+        "different due date (and optionally a later send date); it's used when the inspection is created, or "
+        "pushed onto it if it already exists.\n"
         "- Be brief and specific. No em dashes. Plain text, short paragraphs; a short list only when it helps."
         % (today.isoformat(), today.strftime("%A"))
     )
