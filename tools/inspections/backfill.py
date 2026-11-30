@@ -698,6 +698,9 @@ def _check(progress):
 
 def _read(progress):
     todo = rows(["to_read", "queued", "reading"])
+    only = state().get("only")
+    if only:
+        todo = [r for r in todo if r["unit_id"] in set(only)]
     total = len(todo)
     done = [0]
     lock = threading.Lock()
@@ -780,7 +783,7 @@ def start(phase, by="", unit_ids=None):
                 if r and r.get("inspections"):
                     _save(u, status="to_read")
         _set_state(status="running", phase=phase, started=store._now(), by=by, stop=False, progress="Starting",
-                   result=None)
+                   result=None, only=[str(u) for u in unit_ids] if (phase == "read" and unit_ids) else None)
         t = threading.Thread(target=_run, args=(phase,), daemon=True, name="backfill-" + phase)
         _runner["thread"] = t
         t.start()
