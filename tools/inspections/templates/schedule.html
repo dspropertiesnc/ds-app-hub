@@ -4,6 +4,7 @@
 {% block style %}
   main{max-width:1180px}
   .tag.appt{background:#e8f1e8;color:#1b5e20;text-decoration:none;margin-right:4px}
+  .tag.rcyes{background:#e8eef8;color:#1d3f7a;margin-right:4px}.tag.rcno{background:#fff3d6;color:#8a5a00;margin-right:4px}
   a.btn{display:inline-block;text-decoration:none;background:var(--accent);color:#fff;border-radius:7px;padding:7px 12px;font-weight:600;font-size:13px}
   h1{font-size:22px;margin:4px 0 2px}
   .sub{color:var(--gray);font-size:13px;margin:0 0 14px}
@@ -141,7 +142,7 @@ function render(){
     const dueTxt = r.never ? `<b>Schedule now</b>` : r.due ? `${fd(r.due)} <span class="muted">(${dd < 0 ? (-dd) + " days late" : dd === 0 ? "today" : "in " + dd + " days"})</span>` : `<span class="muted">${esc(r.reason)}</span>`;
     const ap = (DATA.appointments || {})[r.lease_id];
     const apTag = ap ? `<a class="tag appt" href="/inspections/appointments?appt=${ap.id}" onclick="event.stopPropagation()">${ap.key_entry ? "Key entry " : "Booked "}${new Date(ap.start).toLocaleString([], {weekday:"short", month:"numeric", day:"numeric", hour:"numeric", minute:"2-digit"})}${ap.status !== "scheduled" ? " · tenant asked to change" : ""}</a>` : "";
-    const tags = apTag + (r.lease_status === "pending" ? `<span class="tag">Starts ${fd(r.start)}</span>` : "") + (r.month_to_month ? `<span class="tag">Month-to-month</span>` : "") + (r.annual ? `<span class="tag">Yearly</span>` : "") + (r.notes.some(n => n.kind === "unauthorized_pet") ? `<span class="tag" style="background:#fde8e8;color:#b71c1c">Unauthorized pet noted</span>` : "");
+    const tags = apTag + rcTag(r) + (r.lease_status === "pending" ? `<span class="tag">Starts ${fd(r.start)}</span>` : "") + (r.month_to_month ? `<span class="tag">Month-to-month</span>` : "") + (r.annual ? `<span class="tag">Yearly</span>` : "") + (r.notes.some(n => n.kind === "unauthorized_pet") ? `<span class="tag" style="background:#fde8e8;color:#b71c1c">Unauthorized pet noted</span>` : "");
     const main = `<tr class="row ${openId===r.lease_id?"open":""}" data-id="${r.lease_id}">
       <td class="pick">${r.lat ? `<input type="checkbox" class="pk" data-id="${r.lease_id}" ${PICK.has(r.lease_id)?"checked":""}>` : `<span class="muted" title="No map location in Rentvine">–</span>`}</td>
       <td><span class="st ${r.status}">${LABEL[r.status]||r.status}</span></td>
@@ -161,6 +162,23 @@ function render(){
 
 function firstNames(r){ const n = r.tenants.filter(t => !t.cosigner).map(t => t.name.split(" ")[0]); return n.length > 1 ? n.slice(0,-1).join(", ") + " and " + n[n.length-1] : (n[0] || "there"); }
 
+function rcOpen(r){ return (r.rentcheck || []).filter(x => !/move/i.test(x.template)); }
+function rcTag(r){
+  if(DATA.rentcheck_ok === false) return "";
+  const o = rcOpen(r);
+  if(!o.length) return (r.status === "overdue" || r.status === "soon") ? `<span class="tag rcno">Not in RentCheck</span>` : "";
+  const x = o[0];
+  return `<span class="tag rcyes">${/review/i.test(x.status) ? "Submitted in RentCheck" : "In RentCheck" + (x.due ? ", due " + fd(x.due) : "")}</span>`;
+}
+function rcBox(r){
+  if(DATA.rentcheck_ok === false) return `<p class="muted">Couldn't read RentCheck: ${esc(DATA.rentcheck_error || "")}</p>`;
+  const o = r.rentcheck || [];
+  const list = o.map(x => `<p>${esc(x.template.replace(/^D&S\s*-?\s*/,""))} · ${esc(x.status)}${x.due ? " · due " + fd(x.due) : ""} · <a href="${esc(x.url)}" target="_blank" onclick="event.stopPropagation()">Open</a></p>`).join("");
+  const staff = (DATA.staff || []).map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
+  return (list || `<p class="muted">Nothing open in RentCheck for this unit.</p>`) + (rcOpen(r).length ? "" :
+    `<div class="bar" style="margin:6px 0 0"><select id="rcStaff">${staff}</select><button class="sec" id="rcCreate">Create the walkthrough in RentCheck</button></div><div class="msg" id="rcmsg"></div>`);
+}
+
 function detail(r){
   const people = r.tenants.filter(t => !t.cosigner);
   const tenants = r.tenants.map(t => `<p><b>${esc(t.name)}</b>${t.primary?' <span class="tag">Primary</span>':''}${t.cosigner?' <span class="tag">Co-signer</span>':''}<br>
@@ -173,20 +191,26 @@ function detail(r){
   const insp = r.inspections.length ? r.inspections.slice().reverse().map(i => `<p>${fd(i.date)} · ${esc(i.template)}</p>`).join("") : `<p class="muted">No agent inspections on record.</p>`;
   const notes = r.notes.map(n => `<div class="note ${n.kind}"><b>${esc(n.label)}</b> · ${fd(n.ts)}${n.author ? " · " + esc(n.author) : ""}<br>${esc(n.text)}</div>`).join("");
   const phones = people.map(t => t.phone).filter(Boolean), emails = people.map(t => t.email).filter(Boolean);
-  const msg = `Hi ${firstNames(r)}, this is Doss & Spaulding Properties. It's time for the routine walkthrough at ${r.address}. What days and times work for you over the next week?`;
   return `<tr class="detail"><td colspan="8"><div class="grid">
     <div class="box"><h3>Tenants</h3>${tenants}<h3 style="margin-top:12px">Occupants</h3>${occ}</div>
     <div class="box"><h3>Pets / animals</h3>${pets}<h3 style="margin-top:12px">Lease</h3>${lease}</div>
     <div class="box"><h3>Inspections</h3>${insp}<p class="muted">Next: ${r.due ? fd(r.due) : "—"} (${esc(r.reason)})</p>
-      <div class="bar" style="margin:8px 0 0"><a class="btn" href="/inspections/appointments?lease=${encodeURIComponent(r.lease_id)}">${(DATA.appointments||{})[r.lease_id] ? "See the appointment" : "Book the inspection"}</a></div></div>
-    <div class="box compose"><h3>Contact ${people.length > 1 ? "all tenants (one group thread)" : "tenant"}</h3>
-      <input type="text" id="subj" value="Routine walkthrough at ${esc(r.address)}">
-      <textarea id="body">${esc(msg)}</textarea>
+      <div class="bar" style="margin:8px 0 0"><a class="btn" href="/inspections/appointments?lease=${encodeURIComponent(r.lease_id)}">${(DATA.appointments||{})[r.lease_id] ? "See the appointment" : "Book the inspection"}</a></div>
+      <h3 style="margin-top:12px">In RentCheck</h3>${rcBox(r)}</div>
+    <div class="box compose"><h3>Contact ${people.length > 1 ? "the tenants (one group thread)" : "the tenant"}</h3>
+      <p class="muted" style="margin:0 0 6px">Goes to the tenants living there only (no co-signers). <a href="/inspections/templates" onclick="event.stopPropagation()">Edit templates</a></p>
+      <label class="muted">Text</label>
+      <textarea id="ctext" style="min-height:80px">Loading…</textarea>
+      <label class="muted">Email</label>
+      <input type="text" id="csubj">
+      <textarea id="cemail" style="min-height:160px">Loading…</textarea>
+      <p class="muted" style="margin:2px 0 0">From ${esc(DATA.email_from || "info@dspropertiesnc.com")}, with the D&amp;S signature added.</p>
       <div class="bar" style="margin:6px 0 0">
-        <button id="sendText" ${!DATA.can_text || !phones.length ? "disabled" : ""} title="${DATA.can_text ? "" : "Add QUO_API_KEY in Render to turn on texting"}">Text from Maintenance line</button>
-        <button class="sec" id="sendEmail" ${!DATA.can_email || !emails.length ? "disabled" : ""}>Email from info@</button>
+        <button id="sendBoth" ${!DATA.can_text || !DATA.can_email || !phones.length || !emails.length ? "disabled" : ""}>Text + email</button>
+        <button class="sec" id="sendText" ${!DATA.can_text || !phones.length ? "disabled" : ""} title="${DATA.can_text ? "" : "Add QUO_API_KEY in Render to turn on texting"}">Text only</button>
+        <button class="sec" id="sendEmail" ${!DATA.can_email || !emails.length ? "disabled" : ""}>Email only</button>
       </div>
-      <div class="msg" id="cmsg">${DATA.can_text ? "" : '<span class="muted">Texting turns on once QUO_API_KEY is added in Render.</span>'}</div>
+      <div class="msg" id="cmsg">${!phones.length ? '<span class="muted">No phone number on the lease. </span>' : ""}${!emails.length ? '<span class="muted">No email on the lease.</span>' : ""}</div>
     </div>
     <div class="box"><h3>Inspector notes</h3>${notes || '<p class="muted">None yet.</p>'}
       <select id="nkind">${Object.entries(DATA.note_kinds).map(([k,v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>
@@ -212,9 +236,36 @@ function wireDetail(r){
       catch(err){ $("#cmsg").innerHTML = `<span class="err">${esc(err.message)}</span>`; btn.disabled = false; }
     };
   };
-  const t = $("#sendText"), m = $("#sendEmail");
-  if(t && !t.disabled) ask(t, "the text", () => api("contact/text", {lease_id: r.lease_id, phones: people.map(p => p.phone), body: $("#body").value}));
-  if(m && !m.disabled) ask(m, "the email", () => api("contact/email", {lease_id: r.lease_id, emails: people.map(p => p.email), subject: $("#subj").value, body: $("#body").value}));
+  api("templates/preview", {lease_id: r.lease_id}).then(p => {
+    if($("#ctext") && $("#ctext").value === "Loading…"){ $("#ctext").value = p.text; $("#csubj").value = p.subject; $("#cemail").value = p.email; }
+  }).catch(err => { if($("#cmsg")) $("#cmsg").innerHTML = `<span class="err">${esc(err.message)}</span>`; });
+  const send = channels => api("contact/send", {lease_id: r.lease_id, channels, text: $("#ctext").value, subject: $("#csubj").value, email: $("#cemail").value});
+  const report = res => {
+    const parts = [];
+    if(res.text) parts.push(res.text.ok ? "Text sent to " + res.text.to.join(", ") : `<span class="err">Text failed: ${esc(res.text.error)}</span>`);
+    if(res.email) parts.push(res.email.ok ? "Email sent to " + res.email.to.join(", ") : `<span class="err">Email failed: ${esc(res.email.error)}</span>`);
+    $("#cmsg").innerHTML = parts.join(". ") + ".";
+  };
+  const arm = (btn, what, channels) => {
+    if(!btn || btn.disabled) return;
+    btn.onclick = async e => {
+      e.stopPropagation();
+      if(btn.dataset.armed !== "1"){ btn.dataset.armed = "1"; btn.textContent = "Click again to send " + what; return; }
+      btn.disabled = true;
+      try{ report(await send(channels)); } catch(err){ $("#cmsg").innerHTML = `<span class="err">${esc(err.message)}</span>`; btn.disabled = false; }
+    };
+  };
+  arm($("#sendBoth"), "the text and email", ["text", "email"]);
+  arm($("#sendText"), "the text", ["text"]);
+  arm($("#sendEmail"), "the email", ["email"]);
+  if($("#rcCreate")) $("#rcCreate").onclick = async e => {
+    e.stopPropagation();
+    const b = $("#rcCreate");
+    if(b.dataset.armed !== "1"){ b.dataset.armed = "1"; b.textContent = "Click again to create it"; return; }
+    b.disabled = true;
+    try{ const res = await api("schedule/rentcheck", {lease_id: r.lease_id, staff_id: $("#rcStaff").value, due_date: r.due}); $("#rcmsg").innerHTML = `Created in RentCheck for ${esc(res.assigned)}, due ${fd(res.due)}.`; setTimeout(load, 1500); }
+    catch(err){ $("#rcmsg").innerHTML = `<span class="err">${esc(err.message)}</span>`; b.disabled = false; b.textContent = "Create the walkthrough in RentCheck"; }
+  };
   document.querySelectorAll(".detail input,.detail textarea,.detail select").forEach(el => el.onclick = e => e.stopPropagation());
   $("#skipBtn").onclick = async e => {
     e.stopPropagation();

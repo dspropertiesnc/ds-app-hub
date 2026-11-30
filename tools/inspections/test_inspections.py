@@ -671,10 +671,10 @@ class AppointmentTests(unittest.TestCase):
 
     def test_calendar_event_body(self):
         from tools.inspections import gcal
-        appt = {"id": 7, "address": "1904 Hardie St", "kind": "Biannual walkthrough", "start": "2026-12-03T10:00:00",
+        appt = {"id": 7, "address": "1904 Hardie St", "kind": "Routine maintenance walkthrough", "start": "2026-12-03T10:00:00",
                 "end": "2026-12-03T10:30:00", "key_entry": False}
         b = gcal._event_body(appt, ["Brooks@x.com", "brooks@x.com", "pat@x.com", ""], "desc")
-        self.assertEqual(b["summary"], "Inspection: 1904 Hardie St (Biannual walkthrough)")
+        self.assertEqual(b["summary"], "Inspection: 1904 Hardie St (Routine maintenance walkthrough)")
         self.assertEqual(b["start"], {"dateTime": "2026-12-03T10:00:00", "timeZone": "America/New_York"})
         self.assertEqual([a["email"] for a in b["attendees"]], ["brooks@x.com", "pat@x.com"])
 
@@ -691,6 +691,74 @@ class AppointmentTests(unittest.TestCase):
             r = c.post("/inspections/visit/" + a["token"], json={"what": "cancel", "message": "Out of town"})
             self.assertEqual(r.status_code, 200)
         self.assertEqual(store.appointment(a["id"])["status"], "cancel_requested")
+
+
+class TemplateAndContactTests(unittest.TestCase):
+    def setUp(self):
+        store.init()
+        store.set("msg_templates", "{}")
+
+    def test_render_pets_blocks_and_placeholders(self):
+        from tools.inspections import msgtemplates as mt
+        t = "Hi {first_names} at {address}. [pets]Secure pets.[/pets][no pets]We can bring a key.[/no pets]"
+        self.assertEqual(mt.render(t, {"first_names": "Pat", "address": "1 A St"}, pets=True), "Hi Pat at 1 A St. Secure pets.")
+        self.assertEqual(mt.render(t, {"first_names": "Pat", "address": "1 A St"}, pets=False),
+                         "Hi Pat at 1 A St. We can bring a key.")
+        self.assertEqual(mt.first_names([{"name": "Pat Doe"}, {"name": "Co Signer", "cosigner": True}, {"name": "Sam Roe"}]),
+                         "Pat and Sam")
+
+    def test_email_html_and_signature(self):
+        from tools.inspections import msgtemplates as mt
+        body = mt.render(mt.get("walkthrough_email_body"), {"first_names": "Pat", "address": "1 A St"}, pets=False)
+        self.assertIn("routine maintenance walkthrough at 1 A St", body)
+        self.assertNotIn("biannual", body.lower())
+        self.assertIn("we can bring a key", body)
+        text, html = mt.email_parts(body)
+        self.assertTrue(text.rstrip().endswith("dspropertiesnc.com"))
+        self.assertIn("<b>What to Expect During the Walkthrough:</b>", html)
+        self.assertIn("<li", html)
+        mt.save({"walkthrough_text": "Custom {address}"})
+        self.assertEqual(mt.get("walkthrough_text"), "Custom {address}")
+        mt.save({"walkthrough_text": ""})
+        self.assertEqual(mt.get("walkthrough_text"), mt.DEFAULTS["walkthrough_text"])
+
+    def test_send_goes_to_tenants_not_cosigners(self):
+        from tools.inspections import contact, schedule as sc
+        data = {"rows": [{"lease_id": "77", "address": "9 Test Ln", "pets": [], "tenants": [
+            {"name": "Pat Doe", "phone": "336-555-0101", "email": "pat@x.com", "cosigner": False},
+            {"name": "Mom Cosign", "phone": "336-555-0199", "email": "mom@x.com", "cosigner": True}]}]}
+        import app as hub
+        with mock.patch.object(sc, "load", return_value=data), \
+             mock.patch.object(contact, "send_text", return_value=["+13365550101"]) as st, \
+             mock.patch.object(contact.mailer, "send", return_value="info@") as ms, \
+             mock.patch.object(contact, "email_configured", return_value=True):
+            r = hub.app.test_client().post("/inspections/api/contact/send", json={
+                "lease_id": "77", "channels": ["text", "email"], "text": "Hi", "subject": "S", "email": "Body",
+                "phones": ["336-555-0199"]})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(st.call_args[0][0], ["336-555-0101"])
+        self.assertEqual(ms.call_args[0][0], ["pat@x.com"])
+        self.assertIn("<div", ms.call_args[1]["html"])
+
+    def test_create_walkthrough_in_rentcheck(self):
+        from tools.inspections import rcwalk, schedule as sc, movein
+        store.save_staff([{"id": "brooks", "name": "Brooks", "email": "brooks@x.com"}])
+        data = {"rows": [{"lease_id": "94", "address": "1904 Hardie St", "unit_id": "54", "due": "2026-01-01"}]}
+        posts = []
+
+        def fake_request(method, path, body=None, params=None, retries=2):
+            posts.append(body)
+            return {"data": {"success": [{"inspection": {"id": "W1"}}], "errors": []}}
+        with mock.patch.object(sc, "load", return_value=data), \
+             mock.patch.object(rcwalk, "open_inspections", return_value={}), \
+             mock.patch.object(rcwalk, "walkthrough_template", return_value={"id": "T9", "name": "D&S Biannual Walkthrough"}), \
+             mock.patch.object(movein, "rc_property", return_value={"id": "RC54"}), \
+             mock.patch.object(rcwalk.rentcheck, "request", side_effect=fake_request):
+            out = rcwalk.create_walkthrough("94", "brooks")
+        b = posts[0]
+        self.assertEqual(out["inspection_id"], "W1")
+        self.assertEqual((b["inspection_template_id"], b["property_ids"], b["fast_track"]), ("T9", ["RC54"], True))
+        self.assertEqual(b["recipients"], {"type": "teammates", "teammate_emails": {"RC54": ["brooks@x.com"]}})
 
 
 class ChatTests(unittest.TestCase):

@@ -1,6 +1,9 @@
 """Reaching tenants from the inspection schedule: texts from the Quo "Maintenance & Inspections" line and
 emails from info@. Every send is a staff click on the dashboard (never automatic), and is logged.
 
+Who gets it: only the tenants living in the home. Recipients are looked up on the server from the lease
+(co-signers are left out), not taken from the browser. Emails get the D&S signature from the templates page.
+
 Quo: QUO_API_KEY (Quo > Settings > API), sent to the Quo public API (api.openphone.com, Quo's API host).
 Line: QUO_MAINTENANCE_LINE, default PNm4wCbAJS = Maintenance & Inspections, (336) 810-1822.
 When a lease has more than one tenant, they get one group text and one email thread.
@@ -65,13 +68,33 @@ def send_text(phones, body, ref=""):
     return to
 
 
-def send_email(emails, subject, body, ref=""):
+def lease_recipients(lease_id):
+    """The tenants who live in the home (no co-signers), with phones and emails, from the saved schedule
+    or Rentvine."""
+    from . import schedule
+    row = next((r for r in (schedule.load() or {}).get("rows", []) if str(r.get("lease_id")) == str(lease_id)), None)
+    if row:
+        tenants, pets = row.get("tenants") or [], row.get("pets") or []
+        address = row.get("address") or ""
+    else:
+        tenants, pets, _ = schedule._lease_detail(lease_id)
+        address = ""
+    people = [t for t in tenants if not t.get("cosigner")]
+    flagged = any(n.get("kind") == "unauthorized_pet" for n in store.notes_by_lease().get(str(lease_id), []))
+    return {"tenants": people, "phones": [t["phone"] for t in people if t.get("phone")],
+            "emails": [t["email"] for t in people if t.get("email")], "pets": bool(pets) or flagged,
+            "address": address}
+
+
+def send_email(emails, subject, body, ref="", signature=True):
     if not email_configured():
         raise RuntimeError("Email isn't set up on the hub (SMTP settings).")
     to = [e.strip() for e in dict.fromkeys(emails) if e and "@" in e]
     if not to:
         raise RuntimeError("No email addresses on this lease.")
-    sender = mailer.send(to, subject.strip() or "Doss & Spaulding", body.strip(), from_addr=EMAIL_FROM)
+    from . import msgtemplates
+    text, html = msgtemplates.email_parts(body) if signature else (body.strip(), None)
+    sender = mailer.send(to, subject.strip() or "Doss & Spaulding", text, from_addr=EMAIL_FROM, html=html)
     store.log("contact", "Emailed %s from %s: %s" % (", ".join(to), sender, subject.strip()), ref=ref,
               detail={"to": to, "subject": subject, "body": body.strip()})
     return to

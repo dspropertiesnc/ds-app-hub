@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Message Templates — Doss &amp; Spaulding{% endblock %}
+{% block nav %}<a href="/inspections/schedule">Schedule</a> · <a href="/inspections/appointments">Appointments</a> · <a href="/">All tools</a>{% endblock %}
+{% block style %}
+  main{max-width:900px}
+  h1{font-size:22px;margin:4px 0 2px}
+  .sub{color:var(--gray);font-size:13px;margin:0 0 14px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+  .card h2{font-size:15px;margin:0 0 6px}
+  textarea,input[type=text],input[type=email]{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:7px;padding:8px 10px;font-size:13px;font-family:inherit}
+  textarea{min-height:90px}
+  textarea.big{min-height:380px}
+  button{background:var(--accent);color:#fff;border:0;border-radius:7px;padding:8px 13px;font-weight:600;font-size:13px;cursor:pointer}
+  button.sec{background:#fff;color:var(--accent-dark);border:1px solid var(--accent)}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .muted{color:var(--gray);font-size:13px}.err{color:#c62828}.ok{color:#2e7d32}
+  code{background:#f3efe7;border-radius:4px;padding:1px 5px;font-size:12px}
+  .reset{font-size:12px;margin-left:8px}
+  .bar{position:sticky;bottom:0;background:#f7f5f1;padding:10px 0;border-top:1px solid var(--line)}
+{% endblock %}
+{% block content %}
+<h1>Message Templates</h1>
+<p class="sub">The texts and emails the hub sends tenants about routine maintenance walkthroughs. Texts go from the Quo Maintenance &amp; Inspections line; emails go from <b id="from">info@</b> with the signature below added.</p>
+
+<div class="card">
+  <h2>How the placeholders work</h2>
+  <p class="muted" style="margin:0">Use <code>{first_names}</code> <code>{address}</code> <code>{date}</code> <code>{time}</code> <code>{window_start}</code> <code>{window_end}</code> <code>{inspector}</code> <code>{minutes}</code> <code>{link}</code> (the tenant's link to ask for a different time).<br>
+  Wrap text in <code>[pets]...[/pets]</code> to show it only when the lease lists a pet (or an inspector noted one), and <code>[no pets]...[/no pets]</code> to show it only when there are none. Key entry is only offered to households without pets.<br>
+  In emails, a blank line starts a new paragraph, lines starting with <code>- </code> become bullets, and a short line ending in <code>:</code> becomes a bold heading.</p>
+</div>
+
+<div id="list"></div>
+
+<div class="card">
+  <h2>Send a test email</h2>
+  <div class="row"><input type="email" id="testTo" placeholder="you@dspropertiesnc.com" style="max-width:320px">
+    <label class="row muted" style="gap:6px"><input type="checkbox" id="testPets"> as a household with pets</label>
+    <button class="sec" id="testBtn">Send test</button><span id="testMsg" class="muted"></span></div>
+  <p class="muted" style="margin:6px 0 0">Sends the walkthrough email (saved version) with sample names, so you can see the formatting and signature.</p>
+</div>
+
+<div class="bar row"><button id="save">Save templates</button><span id="msg" class="muted"></span></div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let D = null;
+async function api(path, body){
+  const r = await fetch("/inspections/api/" + path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const d = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error || ("Error " + r.status));
+  return d;
+}
+const GROUPS = [["Asking for a time", ["walkthrough_text", "walkthrough_email_subject", "walkthrough_email_body"]],
+                ["Appointment texts", ["appt_booked_text", "appt_booked_key_text", "appt_moved_text", "appt_moved_key_text", "appt_reminder_text", "appt_reminder_key_text", "appt_cancelled_text"]],
+                ["Email signature", ["email_signature"]]];
+function render(){
+  $("#from").textContent = D.email_from;
+  $("#list").innerHTML = GROUPS.map(([title, keys]) => `<div class="card"><h2>${esc(title)}</h2>` + keys.map(k => {
+    const changed = D.templates[k] !== D.defaults[k];
+    const field = k.endsWith("subject") ? `<input type="text" data-k="${k}" value="${esc(D.templates[k])}">` : `<textarea data-k="${k}" class="${k === "walkthrough_email_body" ? "big" : ""}">${esc(D.templates[k])}</textarea>`;
+    return `<p style="margin:12px 0 4px"><b>${esc(D.labels[k])}</b>${changed ? `<a href="#" class="reset" data-reset="${k}">Back to the original</a>` : ""}</p>${field}`;
+  }).join("") + `</div>`).join("");
+  document.querySelectorAll("[data-reset]").forEach(a => a.onclick = e => { e.preventDefault(); document.querySelector(`[data-k="${a.dataset.reset}"]`).value = D.defaults[a.dataset.reset]; });
+}
+async function load(){ D = await api("templates"); render(); }
+$("#save").onclick = async () => {
+  const t = {}; document.querySelectorAll("[data-k]").forEach(el => t[el.dataset.k] = el.value);
+  try{ D = await api("templates", {templates: t}); render(); $("#msg").innerHTML = '<span class="ok">Saved.</span>'; }
+  catch(e){ $("#msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+$("#testBtn").onclick = async () => {
+  $("#testMsg").textContent = "Sending…";
+  try{ const r = await api("templates/test", {to: $("#testTo").value, pets: $("#testPets").checked}); $("#testMsg").innerHTML = `<span class="ok">Sent from ${esc(r.from)}.</span>`; }
+  catch(e){ $("#testMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+load();
+</script>
+{% endblock %}

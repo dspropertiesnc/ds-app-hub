@@ -194,8 +194,11 @@ Rules:
   electric furnace/air handler is "Furnace"; a heat pump system can be "HVAC".
 - Gas vs electric: look for gas burners/grates, a gas line or flue, a pilot or gas valve, "natural gas"/"LP" on
   plates; electric coils/glass tops, heating elements, kW ratings. Say unknown when it isn't clear.
-- Include only appliances that belong to the property. In an occupied property, a washer/dryer may be the tenant's:
-  include it only if nothing suggests it's the tenant's, and mention it in notes.
+- Include only appliances that belong to the property. If a "Who owns the washer/dryer?" answer says Tenant (or
+  "No washer"/"No dryer"), leave that appliance out. Otherwise, in an occupied property, include a washer/dryer only
+  if nothing suggests it's the tenant's, and mention it in notes.
+- Use the typed "gas or electric" answers for fuel when they're there. "Heat pump" for the outdoor unit means the
+  heat is electric (type "HVAC").
 - Filters: keep the report's order and words for the location, cleaned up (capitalized, no trailing period).
 
 Typed answers from the inspection:

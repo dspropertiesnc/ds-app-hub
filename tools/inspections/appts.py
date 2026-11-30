@@ -21,8 +21,8 @@ TZ = ZoneInfo("America/New_York")
 PUBLIC_URL = os.getenv("HUB_PUBLIC_URL", "https://ds-tools.onrender.com").rstrip("/")
 REMINDER_HOUR = int(os.getenv("APPT_REMINDER_HOUR", "10"))         # day-before reminders go out from 10 AM
 KEY_NOTICE_HOURS = int(os.getenv("KEY_ENTRY_NOTICE_HOURS", "24"))
-KINDS = ["Biannual walkthrough", "Move-out", "New property", "Other"]
-DEFAULT_MINUTES = {"Biannual walkthrough": 30, "Move-out": 60, "New property": 90, "Other": 45}
+KINDS = ["Routine maintenance walkthrough", "Move-out", "New property", "Other"]
+DEFAULT_MINUTES = {"Routine maintenance walkthrough": 30, "Move-out": 60, "New property": 90, "Other": 45}
 OPEN = ("scheduled", "reschedule_requested", "cancel_requested")
 COMPANY = "Doss & Spaulding Properties"
 
@@ -81,47 +81,19 @@ def key_entry_blockers(facts):
 
 
 # ---------- messages ----------
-def _names(tenants):
-    first = [((t.get("name") or "").split() or [""])[0] for t in tenants]
-    first = [f for f in first if f]
-    if not first:
-        return "there"
-    return first[0] if len(first) == 1 else ", ".join(first[:-1]) + " and " + first[-1]
-
-
 def message(kind, appt, staff=None, pets=False):
+    """Text for booked / moved / reminder / cancelled, from the editable templates (msgtemplates.py)."""
+    from . import msgtemplates
     start, end = _dt(appt["start"]), _dt(appt["end"])
-    who = _names(appt["tenants"])
-    day, at = fmt_day(start), fmt_time(start)
-    window = "between %s and %s" % (fmt_time(start), fmt_time(end))
-    inspector = (staff or {}).get("name") or "our inspector"
-    url = link(appt)
-    if kind == "booked" and appt["key_entry"]:
-        return ("Hi %s, this is %s. We'll be at %s on %s %s for your routine home inspection. If you're not home, "
-                "we'll let ourselves in with a key and lock up when we're done. Questions or need a different day? "
-                "%s" % (who, COMPANY, appt["address"], day, window, url))
-    if kind == "booked":
-        return ("Hi %s, this is %s. Your home inspection at %s is scheduled for %s at %s with %s. It should take "
-                "about %d minutes.%s Need a different time? %s" % (
-                    who, COMPANY, appt["address"], day, at, inspector, int((end - start).total_seconds() // 60),
-                    " Please have your pets secured during the visit." if pets else "", url))
-    if kind == "moved" and appt["key_entry"]:
-        return ("Hi %s, update from %s: we'll now be at %s on %s %s for your home inspection. If you're not home, "
-                "we'll use a key and lock up when we're done. Questions? %s" % (who, COMPANY, appt["address"], day,
-                                                                                window, url))
-    if kind == "moved":
-        return ("Hi %s, update from %s: your home inspection at %s has moved to %s at %s with %s. Need a "
-                "different time? %s" % (who, COMPANY, appt["address"], day, at, inspector, url))
-    if kind == "reminder" and appt["key_entry"]:
-        return ("Reminder from %s: we'll be at %s tomorrow, %s, %s for your home inspection. If you're not home, "
-                "we'll use a key and lock up when we're done. %s" % (COMPANY, appt["address"], day, window, url))
-    if kind == "reminder":
-        return ("Reminder from %s: your home inspection at %s is tomorrow, %s at %s.%s Need a different time? %s" % (
-            COMPANY, appt["address"], day, at, " Please have your pets secured." if pets else "", url))
-    if kind == "cancelled":
-        return ("Hi %s, %s here. Your home inspection at %s on %s at %s has been cancelled. We'll reach out to set "
-                "a new time." % (who, COMPANY, appt["address"], day, at))
-    raise ValueError(kind)
+    key = {"booked": "appt_booked", "moved": "appt_moved", "reminder": "appt_reminder",
+           "cancelled": "appt_cancelled"}[kind]
+    if appt["key_entry"] and kind != "cancelled":
+        key += "_key"
+    ctx = {"first_names": msgtemplates.first_names(appt["tenants"]), "address": appt["address"],
+           "date": fmt_day(start), "time": fmt_time(start), "window_start": fmt_time(start),
+           "window_end": fmt_time(end), "inspector": (staff or {}).get("name") or "our inspector",
+           "minutes": int((end - start).total_seconds() // 60), "link": link(appt)}
+    return msgtemplates.render(msgtemplates.get(key + "_text"), ctx, pets=pets)
 
 
 def _description(appt, staff, facts):
@@ -237,7 +209,7 @@ def _check(staff_id, start, end, key_entry, facts, force=False, ignore_id=None):
 
 
 # ---------- actions ----------
-def book(lease_id, date, time, staff_id, kind="Biannual walkthrough", minutes=None, end_time=None,
+def book(lease_id, date, time, staff_id, kind="Routine maintenance walkthrough", minutes=None, end_time=None,
          key_entry=False, notes="", notify=True, force=False, author="", address=None):
     facts = lease_facts(lease_id)
     address = facts["address"] or address
@@ -256,11 +228,20 @@ def book(lease_id, date, time, staff_id, kind="Biannual walkthrough", minutes=No
             fmt_day(start), fmt_time(start)), "by": author or ""}]})
     appt = store.appointment(appt_id)
     cal = _calendar(appt, staff, facts, "create")
-    txt = _text(appt, "booked", staff, bool(facts["pets"]), str(appt_id)) if notify else "No text (staff chose not to)"
-    store.log("appointments", "%s at %s: %s %s with %s. %s. %s." % (
-        "Key entry" if key_entry else "Booked", address, fmt_day(start), fmt_time(start), staff["name"], cal, txt),
+    pets = bool(facts["pets"] or facts.get("pet_notes"))
+    txt = _text(appt, "booked", staff, pets, str(appt_id)) if notify else "No text (staff chose not to)"
+    rc = _rentcheck_due(address, start)
+    store.log("appointments", "%s at %s: %s %s with %s. %s. %s. %s." % (
+        "Key entry" if key_entry else "Booked", address, fmt_day(start), fmt_time(start), staff["name"], cal, txt, rc),
         ref=str(appt_id))
-    return dict(store.appointment(appt_id), result={"calendar": cal, "text": txt})
+    return dict(store.appointment(appt_id), result={"calendar": cal, "text": txt, "rentcheck": rc})
+
+
+def _rentcheck_due(address, start):
+    from . import rentcheck, rcwalk
+    if not rentcheck.configured():
+        return "RentCheck not connected"
+    return rcwalk.move_due_to(address, start.isoformat())
 
 
 def reschedule(appt_id, date, time, staff_id=None, minutes=None, end_time=None, key_entry=None, notify=True,
@@ -280,10 +261,12 @@ def reschedule(appt_id, date, time, staff_id=None, minutes=None, end_time=None, 
                              history=_history(appt, "Moved to %s %s" % (fmt_day(start), fmt_time(start)), author))
     appt = store.appointment(appt["id"])
     cal = _calendar(appt, staff, facts, "update")
-    txt = _text(appt, "moved", staff, bool(facts.get("pets")), str(appt["id"])) if notify else "No text"
-    store.log("appointments", "Moved %s to %s %s with %s. %s. %s." % (
-        appt["address"], fmt_day(start), fmt_time(start), staff["name"], cal, txt), ref=str(appt["id"]))
-    return dict(appt, result={"calendar": cal, "text": txt})
+    pets = bool(facts.get("pets") or facts.get("pet_notes"))
+    txt = _text(appt, "moved", staff, pets, str(appt["id"])) if notify else "No text"
+    rc = _rentcheck_due(appt["address"], start)
+    store.log("appointments", "Moved %s to %s %s with %s. %s. %s. %s." % (
+        appt["address"], fmt_day(start), fmt_time(start), staff["name"], cal, txt, rc), ref=str(appt["id"]))
+    return dict(appt, result={"calendar": cal, "text": txt, "rentcheck": rc})
 
 
 def cancel(appt_id, reason="", notify=True, author=""):
@@ -366,7 +349,8 @@ def send_reminders():
             continue
         facts_pets = False
         try:
-            facts_pets = bool(lease_facts(a["lease_id"])["pets"]) if a["lease_id"] else False
+            f = lease_facts(a["lease_id"]) if a["lease_id"] else {}
+            facts_pets = bool(f.get("pets") or f.get("pet_notes"))
         except Exception:
             pass
         try:
