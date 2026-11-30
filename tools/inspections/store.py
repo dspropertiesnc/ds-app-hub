@@ -401,6 +401,7 @@ def save_staff(rows):
             continue
         sid = (r.get("id") or "").strip() or "".join(ch for ch in name.lower() if ch.isalnum())[:20]
         clean.append({"id": sid, "name": name[:60], "role": (r.get("role") or "").strip()[:40],
-                      "email": (r.get("email") or "").strip()[:120], "phone": (r.get("phone") or "").strip()[:30]})
+                      "email": (r.get("email") or "").strip()[:120], "phone": (r.get("phone") or "").strip()[:30],
+                      "rentcheck_email": (r.get("rentcheck_email") or "").strip()[:120]})
     set("staff", json.dumps(clean))
     return clean

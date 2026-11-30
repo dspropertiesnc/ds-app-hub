@@ -94,6 +94,18 @@
 </div>
 
 <div class="card">
+  <h2>Started but not submitted</h2>
+  <div class="help" style="margin:0 0 8px">Inspections an inspector started in RentCheck but never submitted (dead phone, no signal, forgotten). Each inspector gets one email and one text listing theirs every morning until they're submitted. Units taken off the schedule are skipped.</div>
+  <div class="row">
+    <label class="sw">Remind by <select id="stChannels"><option value="both">Email + text</option><option value="email">Email</option><option value="text">Text</option><option value="off">Off</option></select></label>
+    <label class="sw">at <select id="stHour"></select></label>
+    <label class="sw">on <select id="stDays"><option value="weekdays">Weekdays</option><option value="daily">Every day</option></select></label>
+    <button class="sec" id="stSend">Send reminders now</button>
+  </div>
+  <div id="stList" style="margin-top:8px"><p class="muted">Loading…</p></div>
+</div>
+
+<div class="card">
   <h2>New-property data to Rentvine</h2>
   <div class="help" style="margin:0 0 8px">When a <b>D&amp;S New Vacant</b> or <b>New Occupied Property Inspection</b> is completed, the hub reads the report (including the data-plate photos) for the HVAC filter sizes and locations, the water shutoff location and the appliances (brand, model, serial, gas or electric), and lines them up against the Rentvine unit. In <b>Review</b>, nothing is written until someone checks it here. In <b>Auto</b>, blank fields and missing appliances are filled right away; anything that would overwrite a value already in Rentvine still waits here.</div>
   <div class="row">
@@ -287,8 +299,32 @@ async function npApply(b){
 }
 $("#newprop_mode").onchange = async e => { try{ await api("settings", {newprop_mode: e.target.value}); }catch(err){ alertBox(err.message); } loadNewprop(); load(); };
 $("#npScan").onclick = () => start("newprop/scan", {});
-window.acRefresh = () => { load(); loadMovein(); loadNewprop(); };
-load(); loadMovein(); loadNewprop();
+async function loadStuck(){
+  try{
+    const d = await api("stuck");
+    const st = d.settings;
+    if(!$("#stHour").options.length){ for(let h = 5; h <= 18; h++){ const o = document.createElement("option"); o.value = h; o.textContent = (h % 12 || 12) + (h < 12 ? " AM" : " PM"); $("#stHour").appendChild(o); } }
+    $("#stChannels").value = st.channels; $("#stHour").value = st.hour; $("#stDays").value = st.days;
+    const items = d.items || [];
+    $("#stList").innerHTML = items.length ? `<table><thead><tr><th>Property</th><th>Inspection</th><th>Done</th><th>Was due</th><th>Inspector</th><th></th></tr></thead><tbody>` + items.map(i => `<tr class="${i.ignored ? "muted" : ""}"><td><a href="${esc(i.url)}" target="_blank">${esc(i.address)}</a></td><td>${esc(i.template)}${i.status !== "Started" ? ` <span class="tag">${esc(i.status)}</span>` : ""}</td><td>${i.progress}%</td><td>${esc(i.due)}</td><td>${esc(i.inspector)}${i.inspector_id ? "" : ' <span class="err">(not on the inspector list)</span>'}</td><td><button class="sec" data-stig="${esc(i.id)}" data-on="${i.ignored ? 0 : 1}" data-addr="${esc(i.address)}">${i.ignored ? "Remind again" : "Stop reminding"}</button></td></tr>`).join("") + `</tbody></table>` + (d.last_sent ? `<p class="help">Last daily reminder: ${esc(d.last_sent)}</p>` : "")
+      : `<p class="muted">Nothing started and left unsubmitted.</p>`;
+    document.querySelectorAll("[data-stig]").forEach(b => b.onclick = async () => { await api("stuck/ignore", {id: b.dataset.stig, on: b.dataset.on === "1", address: b.dataset.addr}); loadStuck(); load(); });
+  }catch(e){ $("#stList").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+const stSet = async body => { try{ await api("stuck/settings", body); }catch(e){ alertBox(e.message); } loadStuck(); load(); };
+$("#stChannels").onchange = e => stSet({channels: e.target.value});
+$("#stHour").onchange = e => stSet({hour: +e.target.value});
+$("#stDays").onchange = e => stSet({days: e.target.value});
+$("#stSend").onclick = async () => {
+  const b = $("#stSend");
+  if(b.dataset.armed !== "1"){ b.dataset.armed = "1"; b.textContent = "Click again to send to the inspectors now"; return; }
+  b.dataset.armed = ""; b.disabled = true;
+  try{ const r = await api("stuck/send", {}); b.textContent = (r.sent || []).length ? "Sent to " + r.sent.map(x => x.inspector).join(", ") : "Nothing to send"; }
+  catch(e){ alertBox(e.message); b.textContent = "Send reminders now"; }
+  b.disabled = false; load();
+};
+window.acRefresh = () => { load(); loadMovein(); loadNewprop(); loadStuck(); };
+load(); loadMovein(); loadNewprop(); loadStuck();
 </script>
 {% include "_chat.html" %}
 {% endblock %}

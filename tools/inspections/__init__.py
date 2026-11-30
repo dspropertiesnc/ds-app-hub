@@ -11,9 +11,9 @@
 Everything runs from the dashboard first. The hourly run and live sharing are switches on the dashboard,
 off/preview until each piece is confirmed on the live accounts.
 """
-import datetime
+import datetime, json
 from flask import Blueprint, request, jsonify, render_template, Response
-from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact, movein, assistant, newprop, appts, gcal, msgtemplates, rcwalk
+from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact, movein, assistant, newprop, appts, gcal, msgtemplates, rcwalk, stuck
 
 bp = Blueprint("inspections", __name__, url_prefix="/inspections", template_folder="templates")
 
@@ -487,6 +487,50 @@ def api_notes():
         return _err("lease_id and text are required")
     store.add_note(d["lease_id"], d.get("address") or "", d.get("kind") or "note", d["text"], d.get("author") or "")
     return jsonify({"ok": True, "notes": store.notes_by_lease().get(str(d["lease_id"]), [])})
+
+
+# ---------- started but not submitted (daily reminders to the inspector) ----------
+@bp.route("/api/stuck")
+def api_stuck():
+    try:
+        items = stuck.find()
+    except Exception as e:
+        return _err(e)
+    return jsonify({"items": items, "settings": stuck.settings(), "last_sent": store.get("stuck_last_sent")})
+
+
+@bp.route("/api/stuck/settings", methods=["POST"])
+def api_stuck_settings():
+    d = request.get_json(silent=True) or {}
+    allowed = {"channels": ("both", "email", "text", "off"), "days": ("weekdays", "daily")}
+    for k, ok in allowed.items():
+        if k in d:
+            if d[k] not in ok:
+                return _err("%s must be one of %s" % (k, ", ".join(ok)))
+            store.set("stuck_" + k, d[k])
+    if "hour" in d:
+        h = int(d["hour"])
+        if not 5 <= h <= 18:
+            return _err("hour must be between 5 and 18")
+        store.set("stuck_hour", str(h))
+    store.log("reminders", "Reminder settings: %s" % json.dumps(stuck.settings()))
+    return jsonify(stuck.settings())
+
+
+@bp.route("/api/stuck/ignore", methods=["POST"])
+def api_stuck_ignore():
+    d = request.get_json(silent=True) or {}
+    stuck.set_ignore(d.get("id"), bool(d.get("on", True)), d.get("author") or "", d.get("address") or "")
+    return jsonify({"ok": True})
+
+
+@bp.route("/api/stuck/send", methods=["POST"])
+def api_stuck_send():
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify(stuck.send(force=True, only_inspector=d.get("inspector_id")))
+    except Exception as e:
+        return _err(e)
 
 
 # ---------- message templates ----------
