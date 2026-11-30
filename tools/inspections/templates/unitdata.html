@@ -98,7 +98,7 @@ function writtenText(a){
   return s;
 }
 function sources(list){
-  return (list||[]).map(i => `<div><a href="${esc(i.url)}" target="_blank">${esc((i.template||"").replace("D&S ",""))} ${esc(i.completed)}</a>${i.read ? ` <span class="src">${esc(i.read === "pdf" ? "report + photos" : i.read === "answers" ? "typed answers" : i.read)}</span>` : ""}</div>`).join("");
+  return (list||[]).map(i => `<div><a href="${esc(i.url)}" target="_blank">${esc((i.template||"").replace("D&S ",""))} ${esc(i.completed)}</a>${i.read ? ` <span class="src">${esc(i.read === "photos" ? "photos + answers" : i.read === "pdf" ? "report PDF" : i.read === "answers" ? "typed answers" : i.read)}</span>` : ""}</div>`).join("");
 }
 function render(){
   const d = data; if(!d) return;

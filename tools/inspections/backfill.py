@@ -287,51 +287,155 @@ def find_pdf(insp):
     return best
 
 
+PHOTO_RX = re.compile(r"filter|shut.?off|water heater|furnace|hvac|air handler|condenser|heat pump|a/?c unit|"
+                      r"fridge|refrig|freezer|oven|stove|range|cooktop|microwave|dishwash|disposal|washer|dryer|"
+                      r"appliance", re.I)
+ROOM_RX = re.compile(r"laundry|utility|mechanical|garage|basement|crawl", re.I)
+SKIP_RX = re.compile(r"wall|floor|ceiling|window|door|light|outlet|switch|cabinet|counter|sink|faucet|shelf|"
+                     r"closet|paint|trim", re.I)
+MAX_PHOTOS = int(os.getenv("BACKFILL_MAX_PHOTOS", "36"))
+
+
+def feature_photos(inspection_id, per_feature=4, max_total=MAX_PHOTOS):
+    """[(label, image url)] for the features that show filters, the water shutoff and appliances. RentCheck's v1
+    features endpoint returns signed image links (the v2 one only gives storage paths)."""
+    import urllib.parse
+    d = rentcheck.get("/v1/inspections/%s/features" % urllib.parse.quote(str(inspection_id)), {"page_size": 500})
+    feats = rentcheck._list(d, "features")
+    picked = []
+    for f in feats:
+        sec = f.get("section") or {}
+        secname = (sec.get("name_with_ordinal") or sec.get("label") or sec.get("name") or "") if isinstance(sec, dict) \
+            else str(sec)
+        name = f.get("name") or ""
+        imgs = [u for u in f.get("images") or [] if isinstance(u, str) and u.startswith("http")]
+        if not imgs or f.get("not_applicable") in (True, "true"):
+            continue
+        if PHOTO_RX.search(name):
+            rank = 0 if re.search(r"filter|shut|heater|furnace|hvac|condenser|air handler", name, re.I) else 1
+        elif ROOM_RX.search(secname) and not SKIP_RX.search(name):
+            rank = 2
+        else:
+            continue
+        picked.append((rank, "%s > %s" % (secname, name), imgs[:per_feature]))
+    picked.sort(key=lambda x: x[0])
+    out = []
+    for _, label, imgs in picked:
+        for i, u in enumerate(imgs):
+            if len(out) >= max_total:
+                return out
+            out.append(("%s%s" % (label, (" (%d)" % (i + 1)) if len(imgs) > 1 else ""), u))
+    return out
+
+
+def _image_block(url, max_px=1200):
+    import base64, io, urllib.request
+    sep = "&" if "?" in url else "?"
+    req = urllib.request.Request(url + sep + "fit=inside&width=%d&height=%d" % (max_px, max_px),
+                                 headers={"User-Agent": "ds-tools"})
+    with urllib.request.urlopen(req, timeout=40) as r:
+        data = r.read()
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(data))
+        if max(im.size) > max_px:
+            im.thumbnail((max_px, max_px))
+        if im.mode != "RGB":
+            im = im.convert("RGB")
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=72)
+        data = buf.getvalue()
+    except Exception:
+        pass
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                        "data": base64.b64encode(data).decode()}}
+
+
+def _rentcheck_pdf(inspection_id):
+    """The report PDF RentCheck keeps for the inspection, when its link can be downloaded."""
+    import urllib.request, urllib.parse
+    rec = rentcheck.get_inspection(inspection_id) or {}
+    url = rec.get("pdf_report_location") or ""
+    if not url.startswith("http"):
+        return None
+    parts = urllib.parse.urlsplit(url)
+    url = urllib.parse.urlunsplit(parts._replace(path=urllib.parse.quote(parts.path)))
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "ds-tools"}), timeout=120) as r:
+        data = r.read()
+    return data if data[:4] == b"%PDF" else None
+
+
 def _useful_answers(rows_):
     return [a for a in rows_ if (a["answer"] and a["answer"] not in ("(blank)", "not applicable") and
                                  not re.fullmatch(r"(yes|no|true|false|\[\]|null)", a["answer"].lower()))
             or a["notes"]]
 
 
+CACHE_VERSION = 2
+
+
 def read_inspection(insp, extra):
-    """Claude's reading of one inspection (cached). {extracted, source, detail} or {skipped: reason}."""
+    """Claude's reading of one inspection (cached). {extracted, source, detail} or {skipped: reason}.
+
+    What Claude sees, best first: the photos of the filter, shutoff and appliance items (with the typed answers);
+    if RentCheck has no photos for them, the report PDF (Rentvine's copy, else RentCheck's); else the typed
+    answers alone."""
     have = _cached(insp["id"])
-    if have and (have.get("extracted") is not None or have.get("skipped")) and \
+    if have and have.get("v") == CACHE_VERSION and (have.get("extracted") is not None or have.get("skipped")) and \
             sorted(have.get("extra") or []) == sorted(extra):
         return have
-    import anthropic
-    pdf = find_pdf(insp)
-    pdf_bytes, source, detail = None, "answers", "No report PDF in Rentvine; read the typed answers"
-    if pdf:
-        try:
-            raw = newprop.download_pdf(pdf["file_id"])
-            pdf_bytes, kept, total = newprop.trim_pdf(raw, max_pages=40)
-            if len(pdf_bytes) > 28 * 1024 * 1024:
-                pdf_bytes, kept, total = newprop.trim_pdf(raw, max_pages=25, max_px=1000, quality=55)
-            source, detail = "pdf", "Read %d of %d report pages" % (kept, total)
-        except Exception as e:
-            pdf_bytes, detail = None, "Couldn't open the report PDF (%s); read the typed answers" % str(e)[:120]
+    import anthropic, base64
     answer_rows = newprop.answers(insp["id"])
-    if not pdf_bytes and not _useful_answers(answer_rows):
-        res = {"skipped": "No report PDF and nothing useful typed in", "extra": extra}
+    media, source, detail = [], "answers", "Typed answers only"
+    try:
+        photos = feature_photos(insp["id"])
+    except Exception as e:
+        photos, detail = [], "Couldn't list the photos (%s)" % str(e)[:100]
+    if photos:
+        for label, url in photos:
+            try:
+                block = _image_block(url)
+            except Exception:
+                continue
+            media += [{"type": "text", "text": "Photo: " + label}, block]
+        if media:
+            source, detail = "photos", "Read %d photos of the filters, shutoff and appliances" % (len(media) // 2)
+    if not media:
+        pdf_bytes, how = None, ""
+        pdf = find_pdf(insp)
+        try:
+            if pdf:
+                pdf_bytes, how = newprop.download_pdf(pdf["file_id"]), "Rentvine"
+            else:
+                pdf_bytes, how = _rentcheck_pdf(insp["id"]), "RentCheck"
+        except Exception as e:
+            detail = "Couldn't open the report PDF (%s)" % str(e)[:100]
+        if pdf_bytes:
+            trimmed, kept, total = newprop.trim_pdf(pdf_bytes, max_pages=40)
+            if len(trimmed) > 28 * 1024 * 1024:
+                trimmed, kept, total = newprop.trim_pdf(pdf_bytes, max_pages=25, max_px=1000, quality=55)
+            media = [{"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
+                                                      "data": base64.b64encode(trimmed).decode()}}]
+            source, detail = "pdf", "Read %d of %d report pages (%s copy)" % (kept, total, how)
+    if not media and not _useful_answers(answer_rows):
+        res = {"skipped": "No photos, report or typed details for these items", "extra": extra, "v": CACHE_VERSION}
         _cache(insp["id"], res)
         return res
     lines = "\n".join("- %s > %s%s: %s%s" % (a["section"], a["feature"], (" | " + a["question"]) if a["question"]
-                                              else "", a["answer"] or "(blank)",
-                                              (" [notes: %s]" % a["notes"]) if a["notes"] else "")
-                      for a in answer_rows) or "(none)"
-    content = []
-    if pdf_bytes:
-        import base64
-        content.append({"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
-                                                        "data": base64.b64encode(pdf_bytes).decode()}})
+                                               else "", a["answer"] or "(blank)",
+                                               (" [notes: %s]" % a["notes"]) if a["notes"] else "")
+                       for a in answer_rows) or "(none)"
     prompt = newprop.PROMPT.format(address=insp["address"] + ((" " + insp["unit"]) if insp.get("unit") else ""),
                                    template=insp["template"], completed=insp["completed"], answers=lines)
+    if source == "photos":
+        prompt += ("\nThe photos above are the inspection's pictures of the filter, water shutoff and appliance "
+                   "items, each labeled with its room and item. Read data plates, filter frames and logos from them.\n")
     if not NEW_PROP_RX.search(insp["template"]):
         prompt += EXTRA_PROMPT
+    prompt += ("\nBrand: use the logo or data plate when a photo shows it; otherwise leave it empty.\n")
     if extra:
         prompt += "\nAlso fill other_fields for these, only when the report clearly shows them: %s\n" % ", ".join(extra)
-    content.append({"type": "text", "text": prompt})
+    content = media + [{"type": "text", "text": prompt}]
     client = anthropic.Anthropic()
     msg = None
     for attempt in range(4):
@@ -349,8 +453,7 @@ def read_inspection(insp, extra):
     extracted = next((b.input for b in msg.content if getattr(b, "type", "") == "tool_use"), None)
     if extracted is None:
         raise RuntimeError("Claude didn't return the property data")
-    res = {"extracted": extracted, "source": source, "detail": detail, "extra": extra,
-           "pdf_file_id": (pdf or {}).get("file_id")}
+    res = {"extracted": extracted, "source": source, "detail": detail, "extra": extra, "v": CACHE_VERSION}
     _cache(insp["id"], res)
     return res
 
@@ -405,9 +508,17 @@ def merge(fields, appliances, readings, extra=()):
         if found:
             before = {i: bool(now.get("Filter %d Size" % i) or now.get("Filter %d Location" % i)) for i in (1, 2, 3)}
             pairs, leftover = newprop._match_filters(found, now)
-            allow_new = is_np or not filters_seen
+            matched_old = {i for i in pairs if before[i]}
+            unmatched_old = {i for i in (1, 2, 3) if before[i]} - matched_old
+            # A filter goes into an empty slot only when this report agrees with every filter already on file
+            # (so it's a genuinely extra filter, not the same one described differently), and only from a
+            # new-property inspection or the newest report that shows filters.
+            allow_new = (is_np or not filters_seen) and not unmatched_old
             for i, f in sorted(pairs.items()):
                 if not before[i] and not allow_new:
+                    conflicts.append({"field": "Filter %d" % i, "rentvine": "(empty)",
+                                      "report": " ".join(x for x in (f["size"], f["location"]) if x),
+                                      "source": src + " (doesn't match the filters already in Rentvine)"})
                     continue
                 fill_field("Filter %d Size" % i, f["size"], src)
                 fill_field("Filter %d Location" % i, f["location"], src)

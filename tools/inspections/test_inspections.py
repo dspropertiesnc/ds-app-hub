@@ -949,3 +949,22 @@ def test_backfill_skips_appliance_with_different_model():
                                          "fuel": "unknown", "confidence": "high"}]}
     p = backfill.merge(_bf_fields(), cur, [(_insp("D&S Move-in", "2026-01-01"), ex)])
     assert p["appliances"] == [] and p["conflicts"]
+
+
+def test_backfill_no_phantom_filter_slot():
+    from tools.inspections import backfill
+    fields = _bf_fields(filter_1_size="16x25x1", filter_1_location="Hallway", filter_2_size="14x20x1",
+                        filter_2_location="Bedroom")
+    ex = {"filters": [{"size": "20x20x1", "location": "", "confidence": "high"}], "appliances": []}
+    p = backfill.merge(fields, [], [(_insp("D&S Move-in", "2026-11-07"), ex)])
+    assert not any(f["field"].startswith("Filter 3") for f in p["fields"])
+
+
+def test_backfill_extra_filter_added_when_report_agrees():
+    from tools.inspections import backfill
+    fields = _bf_fields(filter_1_size="16x25x1", filter_1_location="Hallway")
+    ex = {"filters": [{"size": "16x25x1", "location": "Hall ceiling", "confidence": "high"},
+                      {"size": "14x20x1", "location": "Primary bedroom", "confidence": "high"}], "appliances": []}
+    p = backfill.merge(fields, [], [(_insp("D&S Biannual Walkthrough", "2026-10-01"), ex)])
+    got = {f["field"]: f["value"] for f in p["fields"]}
+    assert got == {"Filter 2 Size": "14x20x1", "Filter 2 Location": "Primary bedroom"}
