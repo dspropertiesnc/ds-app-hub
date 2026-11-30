@@ -125,7 +125,13 @@ function render(){
     <td>${esc(missingText(r.missing))}</td>
     <td>${["applied","partial","undone"].includes(r.status) ? writtenText(r.applied) : changes(r.proposal)}</td>
     <td>${sources(r.inspections)}</td>
-    <td>${r.status === "ready" ? `<button class="sec" data-skip="${esc(r.unit_id)}">Skip</button>` : ""}${r.status === "skipped" ? `<button class="sec" data-unskip="${esc(r.unit_id)}">Put back</button>` : ""}${["applied","partial"].includes(r.status) ? `<button class="danger" data-undo="${esc(r.unit_id)}">Undo</button>` : ""}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">Nothing here.</p>`;
+    <td style="white-space:nowrap">${r.status === "ready" ? `<button data-one="${esc(r.unit_id)}">Write</button> <button class="sec" data-skip="${esc(r.unit_id)}">Skip</button>` : ""}${r.status === "skipped" ? `<button class="sec" data-unskip="${esc(r.unit_id)}">Put back</button>` : ""}${["applied","partial"].includes(r.status) ? `<button class="danger" data-undo="${esc(r.unit_id)}">Undo</button>` : ""}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">Nothing here.</p>`;
+  document.querySelectorAll("[data-one]").forEach(b => b.onclick = async () => {
+    if(b.dataset.armed !== "1"){ b.dataset.armed = "1"; b.textContent = "Click again"; return; }
+    b.disabled = true;
+    try{ const r = await api("backfill/apply-unit", {unit_id: b.dataset.one}); if((r.errors||[]).length) alert(r.errors.join("\n")); }catch(e){ alert(e.message); }
+    load();
+  });
   document.querySelectorAll("[data-skip]").forEach(b => b.onclick = async () => { await api("backfill/skip", {unit_id: b.dataset.skip}); load(); });
   document.querySelectorAll("[data-unskip]").forEach(b => b.onclick = async () => { await api("backfill/skip", {unit_id: b.dataset.unskip, on: false}); load(); });
   document.querySelectorAll("[data-undo]").forEach(b => b.onclick = async () => {

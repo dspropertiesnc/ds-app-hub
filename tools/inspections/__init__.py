@@ -313,6 +313,18 @@ def api_backfill_stop():
     return jsonify({"stopping": backfill.stop()})
 
 
+@bp.route("/api/backfill/apply-unit", methods=["POST"])
+def api_backfill_apply_unit():
+    d = request.get_json(silent=True) or {}
+    r = backfill.row(d.get("unit_id"))
+    if not r or r.get("status") != "ready":
+        return _err("That unit has nothing ready to write")
+    try:
+        return jsonify(backfill.apply_unit(r["unit_id"], d.get("author") or "dashboard"))
+    except Exception as e:
+        return _err(e)
+
+
 @bp.route("/api/backfill/undo", methods=["POST"])
 def api_backfill_undo():
     d = request.get_json(silent=True) or {}
