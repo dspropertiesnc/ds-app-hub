@@ -331,6 +331,15 @@ def api_backfill_apply_unit():
         return _err(e)
 
 
+@bp.route("/api/backfill/repair", methods=["POST"])
+def api_backfill_repair():
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify([backfill.repair_unit(u, dry=d.get("dry", True)) for u in d.get("unit_ids") or []])
+    except Exception as e:
+        return _err(e)
+
+
 @bp.route("/api/backfill/undo", methods=["POST"])
 def api_backfill_undo():
     d = request.get_json(silent=True) or {}

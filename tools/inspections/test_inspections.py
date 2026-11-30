@@ -980,3 +980,25 @@ def test_backfill_ignores_placeholder_values():
     assert p["appliances"][0]["model"] == "" and p["appliances"][0]["serial"] == ""
     ex2 = dict(ex, water_shutoff="Not applicable")
     assert backfill.merge(_bf_fields(), [], [(_insp("D&S Move-in", "2026-03-23"), ex2)])["fields"] == []
+
+
+def test_backfill_retry_does_not_add_twice():
+    from unittest import mock
+    from tools.inspections import backfill
+    prop = {"fields": [], "appliances": [
+        {"action": "create", "type_id": 11, "type": "Stove", "brand": "Whirlpool", "model": "", "serial": "",
+         "description": "Electric", "source": "x"},
+        {"action": "create", "type_id": 5, "type": "Dishwasher", "brand": "Bosch", "model": "", "serial": "",
+         "description": "", "source": "x"}], "conflicts": []}
+    first = {"fields": {}, "created": [{"id": "9", "type": "Stove", "body": {
+        "applianceTypeID": "11", "brand": "Whirlpool", "modelNumber": "", "serialNumber": "", "description": "Electric"}}],
+        "filled": [], "written": ["Added Stove: Whirlpool / Electric"], "errors": ["Dishwasher: Rentvine said 429"]}
+    backfill._save("U1", property_id="P1", address="1 Test St", status="apply_queued", proposal=prop, applied=first)
+    calls = []
+    with mock.patch.object(backfill.newprop, "unit_fields", return_value={}), \
+         mock.patch.object(backfill.newprop, "unit_appliances", return_value=[]), \
+         mock.patch.object(backfill.rv, "_send", side_effect=lambda m, p, b: calls.append(b) or (200, {"applianceID": "10"})):
+        res = backfill.apply_unit("U1")
+    assert [c.get("applianceTypeID") for c in calls] == ["5"]
+    rec = backfill.row("U1")["applied"]
+    assert [c["id"] for c in rec["created"]] == ["9", "10"] and backfill.row("U1")["status"] == "applied"

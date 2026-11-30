@@ -672,7 +672,9 @@ def apply_unit(unit_id, author=""):
     if not r or not r.get("proposal"):
         return {"written": [], "errors": ["Nothing to apply"]}
     uid, pid, prop = r["unit_id"], r["property_id"], r["proposal"]
-    prev = (r.get("applied") or {}) if r.get("status") == "partial" else {}   # a retry: keep what already went in
+    prev = r.get("applied") or {}                     # a retry: keep what already went in
+    if prev.get("undone") is not None:
+        prev = {}
     written, errors = [], []
     record = {"fields": dict(prev.get("fields") or {}), "created": list(prev.get("created") or []),
               "filled": list(prev.get("filled") or []), "by": author, "at": store._now()}
@@ -744,6 +746,78 @@ def apply_unit(unit_id, author=""):
     return {"written": written, "errors": errors}
 
 
+def _delete_appliance(pid, uid, aid):
+    status, resp = 404, ""
+    for path in ("/properties/units/appliances/%s", "/properties/%s/units/%s/appliances/%s",
+                 "/appliances/%s", "/properties/appliances/%s"):
+        args = (int(aid),) if path.count("%s") == 1 else (int(pid), int(uid), int(aid))
+        status, resp = rv._send("DELETE", path % args, {})
+        if status not in (404, 405):
+            break
+    return status, resp
+
+
+def repair_unit(unit_id, dry=True):
+    """Rebuild a unit's record of what the fill wrote from Rentvine itself, and (unless dry) remove extra copies of
+    an appliance the fill added more often than its list called for. For a run that wrote a unit twice."""
+    r = row(unit_id)
+    if not r or not r.get("proposal"):
+        return {"unit": unit_id, "error": "no proposal"}
+    uid, pid, prop = r["unit_id"], r["property_id"], r["proposal"]
+    apps = newprop.unit_appliances(pid, uid)
+    key = lambda tid, b, m, sn: (str(tid), _n(b), _n(m), _n(sn))
+    want = {}
+    for a in prop.get("appliances") or []:
+        if a["action"] == "create":
+            k = key(a["type_id"], a["brand"], a["model"], a["serial"])
+            want[k] = want.get(k, 0) + 1
+    have = {}
+    for a in sorted(apps, key=lambda x: int(x["id"])):
+        k = key(a["type_id"], a["brand"], a["model"], a["serial"])
+        if k in want:
+            have.setdefault(k, []).append(a)
+    extra, keep = [], []
+    for k, lst in have.items():
+        keep += lst[:want[k]]
+        extra += lst[want[k]:]
+    out = {"unit": r["address"], "extra": [{"id": a["id"], "type": newprop.APPLIANCE_TYPES.get(a["type_id"]),
+                                           "brand": a["brand"]} for a in extra], "deleted": [], "errors": []}
+    if dry:
+        return out
+    for a in extra:
+        status, resp = _delete_appliance(pid, uid, a["id"])
+        (out["deleted"] if status < 300 else out["errors"]).append(a["id"] if status < 300 else
+                                                                    "%s: %s" % (a["id"], status))
+    cur = newprop.unit_fields(uid)
+    fields = {f["field"]: f["value"] for f in prop.get("fields") or []
+              if f["field"] in cur and _n(cur[f["field"]][2]) == _n(f["value"])}
+    by_id = {a["id"]: a for a in apps}
+    keymap = {"brand": "brand", "model": "modelNumber", "serial": "serialNumber", "description": "description"}
+    filled = []
+    for a in prop.get("appliances") or []:
+        if a["action"] == "update" and str(a["appliance_id"]) in by_id:
+            t = by_id[str(a["appliance_id"])]
+            ks = {keymap[k]: v for k, v in a["fill"].items() if _n(t.get(k)) == _n(v)}
+            if ks:
+                filled.append({"id": str(a["appliance_id"]), "keys": ks})
+    created = [{"id": a["id"], "type": newprop.APPLIANCE_TYPES.get(a["type_id"]),
+                "body": {"applianceTypeID": str(a["type_id"]), "brand": a["brand"], "modelNumber": a["model"],
+                         "serialNumber": a["serial"], "description": a["description"]}} for a in keep]
+    rec = dict(r.get("applied") or {}, fields=fields, created=created, filled=filled, errors=out["errors"],
+               written=["%s: %s" % (k, v) for k, v in fields.items()] +
+               ["Added %s: %s" % (c["type"], " / ".join(x for x in (c["body"]["brand"], c["body"]["modelNumber"],
+                                                                     c["body"]["serialNumber"],
+                                                                     c["body"]["description"]) if x)) for c in created] +
+               ["Updated appliance %s: %s" % (f["id"], " / ".join(f["keys"].values())) for f in filled],
+               repaired=store._now())
+    _save(uid, applied=rec, status="applied" if not out["errors"] else "partial",
+          detail="Wrote %d items" % len(rec["written"]))
+    if out["deleted"]:
+        store.log("backfill", "%s: removed %d duplicate appliance%s added twice by the fill" % (
+            r["address"], len(out["deleted"]), "" if len(out["deleted"]) == 1 else "s"), ref=uid)
+    return out
+
+
 def undo_unit(unit_id, author=""):
     """Put back what apply_unit wrote, where Rentvine still shows our value."""
     r = row(unit_id)
@@ -770,13 +844,7 @@ def undo_unit(unit_id, author=""):
         if not c.get("id"):
             errors.append("%s: no id recorded, remove it by hand" % c.get("type"))
             continue
-        status, resp = 404, ""
-        for path in ("/properties/units/appliances/%s", "/properties/%s/units/%s/appliances/%s",
-                     "/appliances/%s", "/properties/appliances/%s"):
-            args = (int(c["id"]),) if path.count("%s") == 1 else (int(pid), int(uid), int(c["id"]))
-            status, resp = rv._send("DELETE", path % args, {})
-            if status not in (404, 405):
-                break
+        status, resp = _delete_appliance(pid, uid, c["id"])
         if status >= 300:
             errors.append("%s: Rentvine said %s %s" % (c.get("type"), status, str(resp)[:200]))
         else:
