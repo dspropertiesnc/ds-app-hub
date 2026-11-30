@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% block title %}Missing Unit Data — Doss &amp; Spaulding{% endblock %}
+{% block nav %}<a href="/inspections/">Inspections</a> · <a href="/inspections/schedule">Schedule</a> · <a href="/">All tools</a>{% endblock %}
+{% block style %}
+  main{max-width:1100px}
+  h1{font-size:22px;margin:4px 0 2px}
+  .sub{color:var(--gray);font-size:13px;margin:0 0 14px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+  .card h2{font-size:15px;margin:0 0 10px}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:12px;background:#fbfaf7;cursor:pointer}
+  .pill.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+  button{background:var(--accent);color:#fff;border:0;border-radius:7px;padding:7px 12px;font-weight:600;font-size:13px;cursor:pointer}
+  button.sec{background:#fff;color:var(--accent-dark);border:1px solid var(--accent)}
+  button.danger{background:#fff;color:#b71c1c;border:1px solid #e0a3a3}
+  button:disabled{opacity:.45;cursor:default}
+  .muted{color:var(--gray);font-size:13px}.err{color:#c62828}.ok{color:#2e7d32}
+  .help{font-size:12px;color:var(--gray);margin-top:6px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  td,th{padding:7px 5px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{font-size:12px;color:var(--gray)}
+  .tag{font-size:11px;border-radius:5px;padding:1px 6px;background:var(--sub);color:var(--accent-dark);font-weight:600}
+  .tag.ready{background:#fff3d6;color:#8a5a00}.tag.applied{background:#e8f1e8;color:#1b5e20}.tag.failed{background:#fde8e8;color:#b71c1c}
+  ul.ch{margin:0;padding-left:16px}ul.ch li{margin:2px 0}
+  .src{color:var(--gray);font-size:11px}
+  details summary{cursor:pointer;font-size:12px;color:var(--gray)}
+  #status{font-size:13px;min-height:18px}
+{% endblock %}
+{% block content %}
+<h1>Missing unit data</h1>
+<p class="sub">Fills blank HVAC filter sizes and locations, the water shutoff location and appliance details (brand, model, serial, gas or electric) in Rentvine from the RentCheck inspections already on file. A field that already has something in it is never changed. Newer reports win over older ones, and an older report never adds back an appliance a newer one doesn't show.</p>
+
+<div class="card">
+  <div class="row">
+    <button id="bCheck" class="sec">1. Check Rentvine</button>
+    <button id="bRead" class="sec">2. Read inspections (writes nothing)</button>
+    <button id="bApply">3. Write to Rentvine</button>
+    <button id="bStop" class="danger" style="display:none">Stop</button>
+  </div>
+  <div id="status" style="margin-top:10px"></div>
+  <div class="help" id="cost"></div>
+</div>
+
+<div class="card">
+  <h2>What's blank in Rentvine</h2>
+  <div id="blanks" class="muted">Run step 1.</div>
+  <details style="margin-top:8px"><summary>Other Unit Information fields to fill when a report shows them</summary>
+    <div id="extra" class="row" style="margin-top:8px"></div>
+    <button class="sec" id="bExtra" style="margin-top:8px">Save</button>
+  </details>
+</div>
+
+<div class="card">
+  <div class="row" id="filters"></div>
+  <div id="list" style="margin-top:10px"><p class="muted">Loading…</p></div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt = t => { if(!t) return ""; const d = new Date(t.endsWith("Z")||t.includes("+")?t:t+"Z"); return d.toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}); };
+async function api(path, body){
+  const r = await fetch("/inspections/api/" + path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const d = await r.json().catch(()=>({}));
+  if(!r.ok && d.error) throw new Error(d.error);
+  return d;
+}
+const CORE = ["Filter 1 Size","Filter 1 Location","Filter 2 Size","Filter 2 Location","Filter 3 Size","Filter 3 Location","Water Shutoff Location"];
+const LABELS = {ready:"Ready to write", applied:"Written", partial:"Partly written", nothing_found:"Nothing new in the reports", no_inspections:"No inspections on file", complete:"Already complete", failed:"Couldn't read", to_read:"Not read yet", reading:"Reading", apply_queued:"Writing", skipped:"Skipped", undone:"Undone", inactive:"Inactive unit"};
+let view = "ready", data = null, timer = null;
+
+function missingText(m){
+  if(!m) return "";
+  const parts = [];
+  if((m.core_blank||[]).length) parts.push(m.core_blank.join(", "));
+  if(!m.appliances) parts.push("no appliances");
+  else if((m.appliance_gaps||[]).length) parts.push(m.appliance_gaps.map(g => g.type + " (" + g.needs.join(", ") + ")").join("; "));
+  return parts.join(" · ") || "Filters 2-3 only";
+}
+function changes(p){
+  if(!p) return "";
+  const li = [];
+  (p.fields||[]).forEach(f => li.push(`<li><b>${esc(f.field)}</b>: ${esc(f.value)} <span class="src">${esc(f.source)}</span></li>`));
+  (p.appliances||[]).forEach(a => {
+    if(a.action === "create") li.push(`<li><b>Add ${esc(a.type)}</b>: ${esc([a.brand, a.model && "model " + a.model, a.serial && "serial " + a.serial, a.description].filter(Boolean).join(" · "))} <span class="src">${esc(a.source)}</span></li>`);
+    else li.push(`<li><b>${esc(a.type)}</b>${a.current && (a.current.brand || a.current.model) ? " (" + esc([a.current.brand, a.current.model].filter(Boolean).join(" ")) + ")" : ""}: add ${Object.entries(a.fill).map(([k,v]) => esc(k === "description" ? v : k + " " + v)).join(", ")} <span class="src">${esc(Object.values(a.sources||{})[0] || "")}</span></li>`);
+  });
+  let out = li.length ? `<ul class="ch">${li.join("")}</ul>` : "";
+  if((p.conflicts||[]).length) out += `<details><summary>${p.conflicts.length} left alone because Rentvine already has something different</summary><ul class="ch">${p.conflicts.map(c => c.field ? `<li>${esc(c.field)}: Rentvine "${esc(c.rentvine)}", report "${esc(c.report)}" <span class="src">${esc(c.source)}</span></li>` : `<li>${esc(c.appliance)}: Rentvine ${esc(Object.values(c.rentvine).filter(Boolean).join(" "))}, report ${esc(Object.values(c.report).filter(Boolean).join(" "))} <span class="src">${esc(c.source)}</span></li>`).join("")}</ul></details>`;
+  if((p.notes||[]).length) out += `<div class="help err">${p.notes.map(esc).join("<br>")}</div>`;
+  return out;
+}
+function writtenText(a){
+  if(!a) return "";
+  let s = (a.written||[]).length ? `<ul class="ch">${a.written.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : "";
+  if((a.errors||[]).length) s += `<div class="err help">${a.errors.map(esc).join("<br>")}</div>`;
+  if(a.undone) s += `<div class="help">Undone ${esc(fmt(a.undone_at))}: ${esc(a.undone.join(", "))}</div>`;
+  return s;
+}
+function sources(list){
+  return (list||[]).map(i => `<div><a href="${esc(i.url)}" target="_blank">${esc((i.template||"").replace("D&S ",""))} ${esc(i.completed)}</a>${i.read ? ` <span class="src">${esc(i.read === "pdf" ? "report + photos" : i.read === "answers" ? "typed answers" : i.read)}</span>` : ""}</div>`).join("");
+}
+function render(){
+  const d = data; if(!d) return;
+  const s = d.state || {};
+  $("#bStop").style.display = s.running ? "" : "none";
+  ["#bCheck","#bRead","#bApply"].forEach(b => $(b).disabled = !!s.running);
+  const ready = (d.rows||[]).filter(r => r.status === "ready").length;
+  $("#bApply").textContent = ready ? `3. Write ${ready} unit${ready === 1 ? "" : "s"} to Rentvine` : "3. Write to Rentvine";
+  if(!ready) $("#bApply").disabled = true;
+  $("#status").innerHTML = s.phase ? `${s.running ? "<b>Running</b>: " : ""}${esc(s.progress || "")}${!s.running && s.finished ? ` <span class="muted">(${esc(fmt(s.finished))})</span>` : ""}` : `<span class="muted">Not run yet.</span>`;
+  $("#cost").textContent = d.cost_usd ? `Claude reading so far: about $${d.cost_usd.toFixed(2)}` : "";
+  const b = d.blank_fields || {};
+  const active = (d.rows||[]).filter(r => !["inactive"].includes(r.status)).length;
+  $("#blanks").innerHTML = Object.keys(b).length ? `<table><thead><tr><th>Field</th><th>Units blank</th></tr></thead><tbody>${Object.entries(b).sort((x,y)=>y[1]-x[1]).map(([k,v]) => `<tr><td>${esc(k)}</td><td>${v} of ${active}</td></tr>`).join("")}</tbody></table>` : `<span class="muted">Run step 1.</span>`;
+  const others = (d.fields_seen||[]).filter(f => !CORE.includes(f));
+  $("#extra").innerHTML = others.length ? others.map(f => `<label class="pill" style="cursor:default"><input type="checkbox" value="${esc(f)}" ${(d.extra_fields||[]).includes(f) ? "checked" : ""}> ${esc(f)}</label>`).join("") : `<span class="muted">No other fields found yet.</span>`;
+  const counts = d.counts || {};
+  const order = ["ready","applied","partial","nothing_found","no_inspections","complete","failed","to_read","skipped","undone"];
+  $("#filters").innerHTML = order.filter(k => counts[k]).map(k => `<span class="pill ${view === k ? "on" : ""}" data-v="${k}">${esc(LABELS[k] || k)} · ${counts[k]}</span>`).join("") + `<span class="pill ${view === "all" ? "on" : ""}" data-v="all">All · ${(d.rows||[]).length}</span>`;
+  document.querySelectorAll("[data-v]").forEach(p => p.onclick = () => { view = p.dataset.v; render(); });
+  const rows = (d.rows||[]).filter(r => view === "all" ? r.status !== "inactive" : r.status === view);
+  $("#list").innerHTML = rows.length ? `<table><thead><tr><th style="width:190px">Unit</th><th>Missing in Rentvine</th><th style="width:38%">${["applied","partial","undone"].includes(view) ? "Written" : "Will fill"}</th><th style="width:150px">From</th><th></th></tr></thead><tbody>${rows.map(r => `<tr>
+    <td><b>${esc(r.address)}</b><div><span class="tag ${esc(r.status)}">${esc(LABELS[r.status] || r.status)}</span></div>${r.detail ? `<div class="help">${esc(r.detail)}</div>` : ""}</td>
+    <td>${esc(missingText(r.missing))}</td>
+    <td>${["applied","partial","undone"].includes(r.status) ? writtenText(r.applied) : changes(r.proposal)}</td>
+    <td>${sources(r.inspections)}</td>
+    <td>${r.status === "ready" ? `<button class="sec" data-skip="${esc(r.unit_id)}">Skip</button>` : ""}${r.status === "skipped" ? `<button class="sec" data-unskip="${esc(r.unit_id)}">Put back</button>` : ""}${["applied","partial"].includes(r.status) ? `<button class="danger" data-undo="${esc(r.unit_id)}">Undo</button>` : ""}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">Nothing here.</p>`;
+  document.querySelectorAll("[data-skip]").forEach(b => b.onclick = async () => { await api("backfill/skip", {unit_id: b.dataset.skip}); load(); });
+  document.querySelectorAll("[data-unskip]").forEach(b => b.onclick = async () => { await api("backfill/skip", {unit_id: b.dataset.unskip, on: false}); load(); });
+  document.querySelectorAll("[data-undo]").forEach(b => b.onclick = async () => {
+    if(b.dataset.armed !== "1"){ b.dataset.armed = "1"; b.textContent = "Click again to undo"; return; }
+    b.disabled = true;
+    try{ const r = await api("backfill/undo", {unit_id: b.dataset.undo}); if((r.errors||[]).length) alert(r.errors.join("\n")); }catch(e){ alert(e.message); }
+    load();
+  });
+}
+async function load(){
+  try{ data = await api("backfill"); render(); }catch(e){ $("#list").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  clearTimeout(timer);
+  if(data && data.state && data.state.running) timer = setTimeout(load, 15000);
+}
+async function go(step, body){
+  try{ const r = await api("backfill/start", Object.assign({step}, body || {})); if(!r.started) alert("Already running."); }catch(e){ alert(e.message); }
+  load();
+}
+$("#bCheck").onclick = () => go("check");
+$("#bRead").onclick = () => go("read");
+$("#bApply").onclick = () => {
+  const b = $("#bApply");
+  if(b.dataset.armed !== "1"){ b.dataset.armed = "1"; b.textContent = "Click again: writes only into blank fields"; return; }
+  b.dataset.armed = ""; go("apply");
+};
+$("#bStop").onclick = async () => { await api("backfill/stop", {}); load(); };
+$("#bExtra").onclick = async () => {
+  const f = [...document.querySelectorAll("#extra input:checked")].map(i => i.value);
+  await api("backfill/extra-fields", {fields: f}); load();
+};
+load();
+</script>
+{% endblock %}

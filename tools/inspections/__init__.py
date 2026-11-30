@@ -13,7 +13,7 @@ off/preview until each piece is confirmed on the live accounts.
 """
 import datetime, json
 from flask import Blueprint, request, jsonify, render_template, Response
-from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact, movein, assistant, newprop, appts, gcal, msgtemplates, rcwalk, stuck
+from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact, movein, assistant, newprop, appts, gcal, msgtemplates, rcwalk, stuck, backfill
 
 bp = Blueprint("inspections", __name__, url_prefix="/inspections", template_folder="templates")
 
@@ -284,6 +284,62 @@ def api_newprop_dismiss():
     return jsonify({"ok": True})
 
 
+# ---------- backfill: missing unit data from past inspections ----------
+@bp.route("/api/backfill")
+def api_backfill():
+    try:
+        out = backfill.summary()
+        status = request.args.get("status")
+        rs = backfill.rows(status.split(",") if status else None)
+        out["rows"] = [{k: r.get(k) for k in ("unit_id", "property_id", "address", "status", "missing", "inspections",
+                                              "proposal", "applied", "detail", "updated")} for r in rs]
+        return jsonify(out)
+    except Exception as e:
+        return _err(e)
+
+
+@bp.route("/api/backfill/start", methods=["POST"])
+def api_backfill_start():
+    d = request.get_json(silent=True) or {}
+    try:
+        ok = backfill.start(d.get("step") or "check", by=d.get("author") or "dashboard", unit_ids=d.get("unit_ids"))
+    except Exception as e:
+        return _err(e)
+    return jsonify({"started": ok}), (200 if ok else 409)
+
+
+@bp.route("/api/backfill/stop", methods=["POST"])
+def api_backfill_stop():
+    return jsonify({"stopping": backfill.stop()})
+
+
+@bp.route("/api/backfill/undo", methods=["POST"])
+def api_backfill_undo():
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify(backfill.undo_unit(d.get("unit_id"), d.get("author") or "dashboard"))
+    except Exception as e:
+        return _err(e)
+
+
+@bp.route("/api/backfill/skip", methods=["POST"])
+def api_backfill_skip():
+    d = request.get_json(silent=True) or {}
+    r = backfill.row(d.get("unit_id"))
+    if not r:
+        return _err("Unknown unit")
+    backfill._save(r["unit_id"], status="skipped" if d.get("on", True) else "ready")
+    return jsonify({"ok": True})
+
+
+@bp.route("/api/backfill/extra-fields", methods=["POST"])
+def api_backfill_extra_fields():
+    d = request.get_json(silent=True) or {}
+    names = [str(x).strip() for x in d.get("fields") or [] if str(x).strip()]
+    store.set("backfill_extra_fields", json.dumps(names))
+    return jsonify({"extra_fields": backfill.extra_fields()})
+
+
 # ---------- appointments ----------
 def _who():
     return (request.get_json(silent=True) or {}).get("author") or "staff"
@@ -292,6 +348,11 @@ def _who():
 @bp.route("/appointments")
 def appointments_page():
     return render_template("appointments.html")
+
+
+@bp.route("/unit-data")
+def unitdata_page():
+    return render_template("unitdata.html")
 
 
 @bp.route("/api/appointments")

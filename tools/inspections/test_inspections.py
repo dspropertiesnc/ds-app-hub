@@ -878,3 +878,74 @@ class AppTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------- backfill: fill-only merge ----------
+def _bf_fields(**vals):
+    from tools.inspections import newprop
+    return {n: (str(i), "5", vals.get(n.replace(" ", "_").lower(), "")) for i, n in enumerate(newprop.FIELDS)}
+
+
+def _insp(template, date):
+    return {"id": template + date, "template": template, "completed": date, "address": "1 Main St", "unit": ""}
+
+
+def test_backfill_never_overwrites_fields():
+    from tools.inspections import backfill
+    fields = _bf_fields(filter_1_size="16x25x1", water_shutoff_location="Crawlspace")
+    ex = {"filters": [{"size": "20x25x1", "location": "Hallway ceiling", "confidence": "high"}],
+          "water_shutoff": "Under kitchen sink", "appliances": []}
+    p = backfill.merge(fields, [], [(_insp("D&S Biannual Walkthrough", "2026-10-01"), ex)])
+    got = {f["field"]: f["value"] for f in p["fields"]}
+    assert "Filter 1 Size" not in got and "Water Shutoff Location" not in got
+    assert any(c.get("field") == "Water Shutoff Location" for c in p["conflicts"])
+
+
+def test_backfill_newer_report_wins_and_older_fills_gaps():
+    from tools.inspections import backfill
+    fields = _bf_fields()
+    new = {"filters": [{"size": "20x20x1", "location": "", "confidence": "high"}], "water_shutoff": "", "appliances": []}
+    old = {"filters": [{"size": "16x20x1", "location": "Hall", "confidence": "high"},
+                       {"size": "20x20x1", "location": "Primary bedroom closet", "confidence": "high"}],
+           "water_shutoff": "Crawlspace by the front door", "appliances": []}
+    p = backfill.merge(fields, [], [(_insp("D&S Move-in", "2026-09-01"), new),
+                                    (_insp("D&S New Vacant Property Inspection", "2025-05-01"), old)])
+    got = {f["field"]: f["value"] for f in p["fields"]}
+    assert got["Filter 1 Size"] == "20x20x1"
+    assert got["Filter 1 Location"] == "Primary bedroom closet"      # paired by size with the newer filter
+    assert got["Water Shutoff Location"] == "Crawlspace by the front door"
+
+
+def test_backfill_old_report_does_not_add_back_replaced_appliance():
+    from tools.inspections import backfill
+    newer = {"filters": [], "appliances": [{"type": "Refrigerator", "brand": "Samsung", "model": "RF28", "serial": "",
+                                            "fuel": "unknown", "confidence": "high"}]}
+    older = {"filters": [], "appliances": [{"type": "Refrigerator", "brand": "LG", "model": "LFX1", "serial": "S1",
+                                            "fuel": "unknown", "confidence": "high"},
+                                           {"type": "Dishwasher", "brand": "Bosch", "model": "SHX", "serial": "D9",
+                                            "fuel": "unknown", "confidence": "high"}]}
+    p = backfill.merge(_bf_fields(), [], [(_insp("D&S Biannual Walkthrough", "2026-10-01"), newer),
+                                          (_insp("D&S Move-in", "2025-03-01"), older)])
+    adds = [a for a in p["appliances"] if a["action"] == "create"]
+    fridge = [a for a in adds if a["type"] == "Refrigerator"]
+    assert len(fridge) == 1 and fridge[0]["brand"] == "Samsung" and fridge[0]["serial"] == ""   # no LG serial
+    assert any(a["type"] == "Dishwasher" for a in adds)        # newer report didn't cover dishwashers
+
+
+def test_backfill_fills_only_blank_appliance_details():
+    from tools.inspections import backfill
+    cur = [{"id": "7", "type_id": 13, "brand": "Rheem", "model": "", "serial": "", "description": "Gas"}]
+    ex = {"filters": [], "appliances": [{"type": "Water Heater", "brand": "Rheem", "model": "XG40", "serial": "Q1",
+                                         "fuel": "electric", "confidence": "high"}]}
+    p = backfill.merge(_bf_fields(), cur, [(_insp("D&S Move-in", "2026-01-01"), ex)])
+    up = p["appliances"][0]
+    assert up["action"] == "update" and up["fill"] == {"model": "XG40", "serial": "Q1"}    # "Gas" kept
+
+
+def test_backfill_skips_appliance_with_different_model():
+    from tools.inspections import backfill
+    cur = [{"id": "7", "type_id": 10, "brand": "Whirlpool", "model": "WRT1", "serial": "", "description": ""}]
+    ex = {"filters": [], "appliances": [{"type": "Refrigerator", "brand": "Whirlpool", "model": "WRS9", "serial": "Z",
+                                         "fuel": "unknown", "confidence": "high"}]}
+    p = backfill.merge(_bf_fields(), cur, [(_insp("D&S Move-in", "2026-01-01"), ex)])
+    assert p["appliances"] == [] and p["conflicts"]
