@@ -993,12 +993,12 @@ def test_backfill_retry_does_not_add_twice():
     first = {"fields": {}, "created": [{"id": "9", "type": "Stove", "body": {
         "applianceTypeID": "11", "brand": "Whirlpool", "modelNumber": "", "serialNumber": "", "description": "Electric"}}],
         "filled": [], "written": ["Added Stove: Whirlpool / Electric"], "errors": ["Dishwasher: Rentvine said 429"]}
-    backfill._save("U1", property_id="P1", address="1 Test St", status="apply_queued", proposal=prop, applied=first)
+    backfill._save("41", property_id="31", address="1 Test St", status="apply_queued", proposal=prop, applied=first)
     calls = []
     with mock.patch.object(backfill.newprop, "unit_fields", return_value={}), \
          mock.patch.object(backfill.newprop, "unit_appliances", return_value=[]), \
          mock.patch.object(backfill.rv, "_send", side_effect=lambda m, p, b: calls.append(b) or (200, {"applianceID": "10"})):
-        res = backfill.apply_unit("U1")
+        res = backfill.apply_unit("41")
     assert [c.get("applianceTypeID") for c in calls] == ["5"]
-    rec = backfill.row("U1")["applied"]
-    assert [c["id"] for c in rec["created"]] == ["9", "10"] and backfill.row("U1")["status"] == "applied"
+    rec = backfill.row("41")["applied"]
+    assert [c["id"] for c in rec["created"]] == ["9", "10"] and backfill.row("41")["status"] == "applied"
