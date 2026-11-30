@@ -867,6 +867,13 @@ def _run(phase):
         res = PHASES[phase](progress)
         s = state()
         stopped = s.get("stop") is True
+        if phase == "read" and not stopped and s.get("then") == "apply":
+            # "Read, then write": queue every unit that came back with something to fill and write them now
+            for r in rows(["ready"]):
+                _save(r["unit_id"], status="apply_queued")
+            _set_state(phase="apply", then=None, progress="Writing to Rentvine")
+            res = {"read": res, "write": _apply(progress)}
+            stopped = state().get("stop") is True
         _set_state(status="idle", stop=False, progress="Stopped" if stopped else "Done", result=res,
                    finished=store._now())
         store.log("backfill", "%s %s: %s" % (phase.capitalize(), "stopped" if stopped else "finished",
@@ -904,6 +911,12 @@ def start(phase, by="", unit_ids=None):
         _runner["thread"] = t
         t.start()
         return True
+
+
+def then_write(on=True):
+    """While reading, write everything found as soon as the reading finishes."""
+    _set_state(then="apply" if on else None)
+    return state().get("then")
 
 
 def stop():

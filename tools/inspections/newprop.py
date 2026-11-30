@@ -457,8 +457,15 @@ def apply(review, only=None, author=""):
     if only is not None:
         edits = {int(e["index"]): e for e in only.get("appliances") or []}
         idxs = [i for i in idxs if i in edits]
+    existing = unit_appliances(property_id, unit_id) if idxs else []
     for i in idxs:
         a = dict(prop["appliances"][i])
+        if a["action"] == "create" and any(
+                (a.get("serial") and _norm(e["serial"]) == _norm(a["serial"])) or
+                (a.get("model") and _norm(e["model"]) == _norm(a["model"])) or
+                (e["type_id"] == a["type_id"] and (not a.get("model") or not e["model"]))
+                for e in existing):
+            continue                     # already in Rentvine (e.g. added from the unit-data fill since this review)
         for k in ("brand", "model", "serial", "description"):
             if k in edits.get(i, {}):
                 a[k] = edits[i][k]

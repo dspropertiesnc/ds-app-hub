@@ -108,7 +108,7 @@ function render(){
   const ready = (d.rows||[]).filter(r => r.status === "ready").length;
   $("#bApply").textContent = ready ? `3. Write ${ready} unit${ready === 1 ? "" : "s"} to Rentvine` : "3. Write to Rentvine";
   if(!ready) $("#bApply").disabled = true;
-  $("#status").innerHTML = s.phase ? `${s.running ? "<b>Running</b>: " : ""}${esc(s.progress || "")}${!s.running && s.finished ? ` <span class="muted">(${esc(fmt(s.finished))})</span>` : ""}` : `<span class="muted">Not run yet.</span>`;
+  $("#status").innerHTML = s.phase ? `${s.running ? "<b>Running</b>: " : ""}${esc(s.progress || "")}${s.running && s.then === "apply" ? " · <b>writes to Rentvine when the reading finishes</b>" : ""}${!s.running && s.finished ? ` <span class="muted">(${esc(fmt(s.finished))})</span>` : ""}` : `<span class="muted">Not run yet.</span>`;
   $("#cost").textContent = d.cost_usd ? `Claude reading so far: about $${d.cost_usd.toFixed(2)}` : "";
   const b = d.blank_fields || {};
   const active = (d.rows||[]).filter(r => !["inactive"].includes(r.status)).length;
