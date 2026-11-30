@@ -319,6 +319,11 @@ def start_scheduler():
             pass
         while True:
             try:
+                from . import backfill
+                backfill.resume()
+            except Exception:
+                pass
+            try:
                 _refresh_schedule_if_stale()
             except Exception as e:
                 try:
