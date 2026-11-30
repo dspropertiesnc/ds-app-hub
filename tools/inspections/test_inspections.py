@@ -536,7 +536,7 @@ class NewPropertyTests(unittest.TestCase):
                             "property_id": "153", "status": "pending", "proposal": prop})
         rev = store.newprop_for("NP1")
         calls = []
-        with mock.patch.object(newprop, "unit_fields", return_value=self.CURRENT), \
+        with mock.patch.object(newprop, "unit_fields", return_value=self.CURRENT), mock.patch.object(newprop, "unit_appliances", return_value=[]), \
              mock.patch.object(newprop.rv, "_send", side_effect=lambda m, p, b: calls.append((m, p, b)) or (200, {})):
             out = newprop.apply(rev, only={"fields": [{"field": "Water Shutoff Location", "proposed": "Bedroom closet"}],
                                            "appliances": [{"index": 0, "model": "GWE19JSLPFSS"}, {"index": 1}]})

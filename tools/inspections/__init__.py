@@ -308,6 +308,12 @@ def api_backfill_start():
     return jsonify({"started": ok}), (200 if ok else 409)
 
 
+@bp.route("/api/backfill/then-write", methods=["POST"])
+def api_backfill_then_write():
+    d = request.get_json(silent=True) or {}
+    return jsonify({"then": backfill.then_write(bool(d.get("on", True)))})
+
+
 @bp.route("/api/backfill/stop", methods=["POST"])
 def api_backfill_stop():
     return jsonify({"stopping": backfill.stop()})
