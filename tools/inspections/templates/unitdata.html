@@ -105,7 +105,7 @@ function render(){
   const s = d.state || {};
   $("#bStop").style.display = s.running ? "" : "none";
   ["#bCheck","#bRead","#bApply"].forEach(b => $(b).disabled = !!s.running);
-  const ready = (d.rows||[]).filter(r => r.status === "ready").length;
+  const ready = (d.rows||[]).filter(r => r.status === "ready" || r.status === "partial").length;
   $("#bApply").textContent = ready ? `3. Write ${ready} unit${ready === 1 ? "" : "s"} to Rentvine` : "3. Write to Rentvine";
   if(!ready) $("#bApply").disabled = true;
   $("#status").innerHTML = s.phase ? `${s.running ? "<b>Running</b>: " : ""}${esc(s.progress || "")}${s.running && s.then === "apply" ? " · <b>writes to Rentvine when the reading finishes</b>" : ""}${!s.running && s.finished ? ` <span class="muted">(${esc(fmt(s.finished))})</span>` : ""}` : `<span class="muted">Not run yet.</span>`;

@@ -323,7 +323,7 @@ def api_backfill_stop():
 def api_backfill_apply_unit():
     d = request.get_json(silent=True) or {}
     r = backfill.row(d.get("unit_id"))
-    if not r or r.get("status") not in ("ready", "undone") or not r.get("proposal"):
+    if not r or r.get("status") not in ("ready", "undone", "partial") or not r.get("proposal"):
         return _err("That unit has nothing ready to write")
     try:
         return jsonify(backfill.apply_unit(r["unit_id"], d.get("author") or "dashboard"))
