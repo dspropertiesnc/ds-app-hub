@@ -761,6 +761,65 @@ class TemplateAndContactTests(unittest.TestCase):
         self.assertEqual(b["recipients"], {"type": "teammates", "teammate_emails": {"RC54": ["brooks@x.com"]}})
 
 
+class StuckReminderTests(unittest.TestCase):
+    ROWS = [{"id": "S1", "inspection_status": "Started", "progress_pct": 36, "effective_due_date": "2026-07-03T15:00:00Z",
+             "inspection_template": {"name": "D&S Biannual Walkthrough"}, "property": {"address": "2731 Shady Lawn Dr"},
+             "assigned_recipients": {"type": "teammates", "emails": ["tblanier@gmail.com"]}},
+            {"id": "S2", "inspection_status": "Started", "progress_pct": 0, "effective_due_date": "2026-10-01T15:00:00Z",
+             "inspection_template": {"name": "D&S Move-out"}, "property": {"address": "2886 Price Rd"},
+             "assigned_recipients": {"type": "residents", "emails": ["tenant@x.com"]}},
+            {"id": "S3", "inspection_status": "Started", "progress_pct": 10, "effective_due_date": "2026-10-12T15:00:00Z",
+             "inspection_template": {"name": "D&S New Occupied Property Inspection"},
+             "property": {"address": "8 Sold Ave"}, "assigned_recipients": {"type": "teammates", "emails": ["tblanier@gmail.com"]}}]
+
+    def setUp(self):
+        store.init()
+        store.set("stuck_ignore", "{}")
+        store.set("stuck_last_sent", "")
+        store.set("stuck_channels", "both")
+        store.set("schedule_skip", json.dumps([{"address": "8 Sold Ave", "reason": "being sold"}]))
+        store.save_staff([{"id": "brooks", "name": "Brooks Lanier", "email": "brooks@dspropertiesnc.com",
+                           "phone": "(336) 963-9143", "rentcheck_email": "tblanier@gmail.com"}])
+
+    def tearDown(self):
+        store.set("schedule_skip", "[]")
+
+    def test_find_matches_rentcheck_login_and_skips_residents_and_sold(self):
+        from tools.inspections import stuck
+        with mock.patch.object(stuck.rentcheck, "list_inspections", return_value=self.ROWS):
+            items = stuck.find()
+        self.assertEqual([i["id"] for i in items], ["S1", "S3"])
+        self.assertEqual(items[0]["inspector_id"], "brooks")
+        self.assertTrue(items[1]["ignored"])                     # taken off the schedule
+
+    def test_daily_send_once_on_weekdays(self):
+        from tools.inspections import stuck
+        mon_9 = datetime.datetime(2026, 11, 30, 9, 0, tzinfo=stuck.TZ)
+        sun_9 = datetime.datetime(2026, 11, 29, 9, 0, tzinfo=stuck.TZ)
+        mon_7 = datetime.datetime(2026, 11, 30, 7, 0, tzinfo=stuck.TZ)
+        with mock.patch.object(stuck.rentcheck, "configured", return_value=True), \
+             mock.patch.object(stuck.rentcheck, "list_inspections", return_value=self.ROWS), \
+             mock.patch.object(stuck.contact, "send_email") as em, mock.patch.object(stuck.contact, "send_text") as tx:
+            self.assertIsNone(stuck.maybe_send(sun_9))
+            self.assertIsNone(stuck.maybe_send(mon_7))
+            out = stuck.maybe_send(mon_9)
+            self.assertIsNone(stuck.maybe_send(mon_9.replace(hour=10)))     # once a day
+        self.assertEqual(out["sent"][0]["count"], 1)
+        self.assertEqual(em.call_args[0][0], ["brooks@dspropertiesnc.com"])
+        self.assertEqual(tx.call_args[0][0], ["(336) 963-9143"])
+        self.assertIn("2731 Shady Lawn Dr (36%)", tx.call_args[0][1])
+        self.assertNotIn("8 Sold Ave", em.call_args[0][2])
+
+    def test_stop_reminding(self):
+        from tools.inspections import stuck
+        stuck.set_ignore("S1", True, "John", "2731 Shady Lawn Dr")
+        with mock.patch.object(stuck.rentcheck, "list_inspections", return_value=self.ROWS), \
+             mock.patch.object(stuck.contact, "send_email") as em, mock.patch.object(stuck.contact, "send_text"):
+            out = stuck.send(force=True)
+        self.assertEqual(out["sent"], [])
+        em.assert_not_called()
+
+
 class ChatTests(unittest.TestCase):
     def test_tool_loop_requires_confirm(self):
         from tools.inspections import assistant

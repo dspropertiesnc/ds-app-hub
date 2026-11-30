@@ -93,8 +93,8 @@
 
 <div class="card">
   <h2>Inspectors and coordinators</h2>
-  <p class="help" style="margin-top:0">The email gets the Google Calendar invite. Add everyone who goes out on inspections.</p>
-  <table><thead><tr><th>Name</th><th>Role</th><th>Email (calendar invites)</th><th>Phone</th><th></th></tr></thead><tbody id="staffRows"></tbody></table>
+  <p class="help" style="margin-top:0">The email gets the Google Calendar invite and the daily "finish your inspections" reminder; the phone gets the reminder texts. Add the RentCheck login when someone signs in to RentCheck with a different email.</p>
+  <table><thead><tr><th>Name</th><th>Role</th><th>Email (calendar invites)</th><th>Phone (texts)</th><th>RentCheck login, if different</th><th></th></tr></thead><tbody id="staffRows"></tbody></table>
   <div class="row" style="margin-top:8px"><button class="sec" id="addStaff">Add a person</button><button id="saveStaff">Save</button><span id="staffMsg" class="muted"></span></div>
 </div>
 <script>
@@ -284,11 +284,11 @@ function renderStaff(){
   drawStaff();
 }
 function drawStaff(){
-  $("#staffRows").innerHTML = STAFF.map((s,i) => `<tr>${["name","role","email","phone"].map(k => `<td><input type="text" data-i="${i}" data-k="${k}" value="${esc(s[k])}"></td>`).join("")}<td><button class="danger" data-del="${i}">Remove</button></td></tr>`).join("");
+  $("#staffRows").innerHTML = STAFF.map((s,i) => `<tr>${["name","role","email","phone","rentcheck_email"].map(k => `<td><input type="text" data-i="${i}" data-k="${k}" value="${esc(s[k])}"></td>`).join("")}<td><button class="danger" data-del="${i}">Remove</button></td></tr>`).join("");
   document.querySelectorAll("#staffRows input").forEach(inp => inp.oninput = () => { STAFF[+inp.dataset.i][inp.dataset.k] = inp.value; });
   document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { STAFF.splice(+b.dataset.del, 1); drawStaff(); });
 }
-$("#addStaff").onclick = () => { STAFF.push({id: "", name: "", role: "Inspector", email: "", phone: ""}); drawStaff(); };
+$("#addStaff").onclick = () => { STAFF.push({id: "", name: "", role: "Inspector", email: "", phone: "", rentcheck_email: ""}); drawStaff(); };
 $("#saveStaff").onclick = async () => { try{ const r = await api("staff", {staff: STAFF}); D.staff = r.staff; $("#staffMsg").innerHTML = '<span class="ok">Saved.</span>'; fillForm(); renderStaff(); }catch(e){ $("#staffMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; } };
 
 $("#prevWk").onclick = () => { weekStart.setDate(weekStart.getDate()-7); editing = null; load(); };

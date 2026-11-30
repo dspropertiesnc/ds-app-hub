@@ -326,6 +326,14 @@ def start_scheduler():
                 except Exception:
                     pass
             try:
+                from . import stuck
+                stuck.maybe_send()
+            except Exception as e:
+                try:
+                    store.log("reminders", "Unsubmitted-inspection reminder failed: %s" % e, ok=False)
+                except Exception:
+                    pass
+            try:
                 from . import appts
                 appts.send_reminders()
             except Exception as e:

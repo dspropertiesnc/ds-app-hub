@@ -63,6 +63,10 @@ EXTRA_TOOLS = [
      "inputSchema": {"type": "object", "required": ["appointment_id", "confirm"],
                      "properties": {"appointment_id": {"type": "integer"}, "reason": {"type": "string"},
                                     "notify": {"type": "boolean"}, "confirm": {"type": "boolean"}}}},
+    {"name": "unsubmitted_inspections",
+     "description": "RentCheck inspections an inspector started but never submitted, who they're assigned to, "
+                    "progress, and whether the daily reminder is on for each.",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "new_property_reviews",
      "description": "New-property inspections (D&S New Vacant / New Occupied) and the filter, water shutoff and "
                     "appliance data read from them for Rentvine: what's waiting for review and what was entered.",
@@ -123,6 +127,9 @@ def _call(name, args, author):
         else:
             r = _a.cancel(args["appointment_id"], args.get("reason") or "", args.get("notify", True), who)
         return {k: r.get(k) for k in ("id", "address", "start", "end", "status", "result")}
+    if name == "unsubmitted_inspections":
+        from . import stuck
+        return {"settings": stuck.settings(), "items": stuck.find()}
     if name == "new_property_reviews":
         from . import newprop
         return {"mode": newprop.mode(), "reviews": [

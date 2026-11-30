@@ -78,8 +78,9 @@ def create_walkthrough(lease_id, staff_id, due_date=None, author=""):
         raise ValueError("RentCheck already has %s (%s, due %s)." % (have[0]["template"], have[0]["status"],
                                                                      have[0]["due"] or "no date"))
     staff = next((s for s in store.staff() if s["id"] == staff_id), None)
-    if not staff or not staff.get("email"):
-        raise ValueError("Add the inspector's email on the Appointments page first (RentCheck assigns by email).")
+    rc_email = (staff or {}).get("rentcheck_email") or (staff or {}).get("email")
+    if not rc_email:
+        raise ValueError("Add the inspector's RentCheck login email on the Appointments page first.")
     rc = movein.rc_property(row.get("unit_id"), row["address"])
     if not rc:
         raise ValueError("Couldn't find this unit in RentCheck.")
@@ -94,7 +95,7 @@ def create_walkthrough(lease_id, staff_id, due_date=None, author=""):
     tmpl = walkthrough_template()
     body = {"inspection_template_id": tmpl["id"], "property_ids": [rc["id"]], "due_date": "%s 23:59:00" % due,
             "user_timezone": "America/New_York", "fast_track": True,
-            "recipients": {"type": "teammates", "teammate_emails": {rc["id"]: [staff["email"]]}}}
+            "recipients": {"type": "teammates", "teammate_emails": {rc["id"]: [rc_email]}}}
     res = rentcheck._data(rentcheck.request("POST", "/v2/inspections", body)) or {}
     ok = res.get("success") or []
     if not ok:
