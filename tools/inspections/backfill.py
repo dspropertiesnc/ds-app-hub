@@ -672,7 +672,12 @@ def apply_unit(unit_id, author=""):
     if not r or not r.get("proposal"):
         return {"written": [], "errors": ["Nothing to apply"]}
     uid, pid, prop = r["unit_id"], r["property_id"], r["proposal"]
-    written, errors, record = [], [], {"fields": {}, "created": [], "filled": [], "by": author, "at": store._now()}
+    prev = (r.get("applied") or {}) if r.get("status") == "partial" else {}   # a retry: keep what already went in
+    written, errors = [], []
+    record = {"fields": dict(prev.get("fields") or {}), "created": list(prev.get("created") or []),
+              "filled": list(prev.get("filled") or []), "by": author, "at": store._now()}
+    done = {(str(c["body"].get("applianceTypeID")), _n(c["body"].get("brand")), _n(c["body"].get("modelNumber")),
+             _n(c["body"].get("serialNumber"))) for c in record["created"] if c.get("body")}
     # fields: only those still blank right now
     cur = newprop.unit_fields(uid)
     by_cat = {}
@@ -714,6 +719,8 @@ def apply_unit(unit_id, author=""):
                 record["filled"].append({"id": str(a["appliance_id"]), "keys": body})
                 written.append("Updated %s: %s" % (a["type"], " / ".join(body.values())))
         else:
+            if (str(a["type_id"]), _n(a["brand"]), _n(a["model"]), _n(a["serial"])) in done:
+                continue                               # went in on an earlier try
             dup = next((t for t in now.values() if (a["serial"] and _n(t["serial"]) == _n(a["serial"])) or
                         (a["model"] and _n(t["model"]) == _n(a["model"]))), None)
             if dup:
@@ -727,8 +734,8 @@ def apply_unit(unit_id, author=""):
                 record["created"].append({"id": _new_id(resp), "type": a["type"], "body": body})
                 written.append("Added %s: %s" % (a["type"], " / ".join(x for x in (a["brand"], a["model"],
                                                                                   a["serial"], a["description"]) if x)))
-    record["written"], record["errors"] = written, errors
-    st = "applied" if not errors else ("partial" if written else "failed")
+    record["written"], record["errors"] = list(prev.get("written") or []) + written, errors
+    st = "applied" if not errors else ("partial" if record["written"] else "failed")
     _save(uid, status=st, applied=record, detail="Wrote %d item%s%s" % (
         len(written), "" if len(written) == 1 else "s", ("; %d failed" % len(errors)) if errors else ""))
     store.log("backfill", "%s: filled %d item%s in Rentvine from past inspections%s" % (
@@ -908,7 +915,7 @@ def start(phase, by="", unit_ids=None):
             return False
         if phase == "apply":
             ids = set(str(u) for u in unit_ids) if unit_ids else None
-            for r in rows(["ready"]):
+            for r in rows(["ready", "partial"]):
                 if ids is None or r["unit_id"] in ids:
                     _save(r["unit_id"], status="apply_queued")
         if phase == "read" and unit_ids:

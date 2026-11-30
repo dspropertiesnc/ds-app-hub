@@ -17,7 +17,23 @@ from . import store, rules
 configured = base.configured
 
 
+_last_call = [0.0]
+
+
 def _send(method, path, body):
+    """One write, paced with the reads and retried with backoff when Rentvine answers 429 (too many requests)."""
+    for attempt in range(6):
+        wait = 0.3 - (time.time() - _last_call[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last_call[0] = time.time()
+        status, resp = _send_once(method, path, body)
+        if status != 429 or attempt == 5:
+            return status, resp
+        time.sleep(min(60, 3 * (2 ** attempt)))
+
+
+def _send_once(method, path, body):
     if not configured():
         raise RuntimeError("Rentvine isn't connected.")
     url = "https://%s.rentvine.com/api/manager%s" % (base.ACCOUNT, path)
@@ -36,9 +52,6 @@ def _send(method, path, body):
         return e.code, msg
     except urllib.error.URLError as e:
         raise RuntimeError("Couldn't reach Rentvine: %s" % e.reason)
-
-
-_last_call = [0.0]
 
 
 def _get(path, params=None):
