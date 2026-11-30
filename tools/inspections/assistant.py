@@ -43,7 +43,7 @@ EXTRA_TOOLS = [
                      "properties": {"lease_id": {"type": "string"}, "date": {"type": "string"},
                                     "time": {"type": "string", "description": "HH:MM, 24-hour, Greensboro time"},
                                     "staff_id": {"type": "string"},
-                                    "kind": {"type": "string", "enum": ["Biannual walkthrough", "Move-out",
+                                    "kind": {"type": "string", "enum": ["Routine maintenance walkthrough", "Move-out",
                                                                        "New property", "Other"]},
                                     "minutes": {"type": "integer"}, "key_entry": {"type": "boolean"},
                                     "end_time": {"type": "string"}, "notes": {"type": "string"},
@@ -115,7 +115,7 @@ def _call(name, args, author):
         who = author or "Claude chat"
         if name == "book_inspection":
             r = _a.book(args["lease_id"], args["date"], args["time"], args["staff_id"],
-                        args.get("kind") or "Biannual walkthrough", args.get("minutes"), args.get("end_time"),
+                        args.get("kind") or "Routine maintenance walkthrough", args.get("minutes"), args.get("end_time"),
                         bool(args.get("key_entry")), args.get("notes") or "", args.get("notify", True), False, who)
         elif name == "reschedule_inspection":
             r = _a.reschedule(args["appointment_id"], args["date"], args["time"], args.get("staff_id"),

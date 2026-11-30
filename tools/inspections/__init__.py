@@ -13,7 +13,7 @@ off/preview until each piece is confirmed on the live accounts.
 """
 import datetime
 from flask import Blueprint, request, jsonify, render_template, Response
-from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact, movein, assistant, newprop, appts, gcal
+from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact, movein, assistant, newprop, appts, gcal, msgtemplates, rcwalk
 
 bp = Blueprint("inspections", __name__, url_prefix="/inspections", template_folder="templates")
 
@@ -325,7 +325,7 @@ def api_appointment_book():
     d = request.get_json(silent=True) or {}
     try:
         a = appts.book(d.get("lease_id"), d.get("date"), d.get("time"), d.get("staff_id"), d.get("kind") or
-                       "Biannual walkthrough", d.get("minutes"), d.get("end_time"), bool(d.get("key_entry")),
+                       "Routine maintenance walkthrough", d.get("minutes"), d.get("end_time"), bool(d.get("key_entry")),
                        d.get("notes") or "", d.get("notify", True) is not False, bool(d.get("force")), _who())
         a.pop("token", None)
         return jsonify(a)
@@ -431,13 +431,34 @@ def api_schedule():
     data["skipped"] = skips
     data["can_text"] = contact.quo_configured()
     data["can_email"] = contact.email_configured()
+    data["email_from"] = contact.EMAIL_FROM
     data["note_kinds"] = store.NOTE_KINDS
     data["job"] = pipeline.job_status()
     try:
         data["appointments"] = appts.upcoming_by_lease()
     except Exception:
         data["appointments"] = {}
+    try:
+        index = rcwalk.open_inspections()
+        for r in rows:
+            r["rentcheck"] = rcwalk.for_row(r, index)
+        data["rentcheck_ok"] = True
+    except Exception as e:
+        data["rentcheck_ok"] = False
+        data["rentcheck_error"] = str(e)[:200]
+    data["staff"] = store.staff()
     return jsonify(data)
+
+
+@bp.route("/api/schedule/rentcheck", methods=["POST"])
+def api_schedule_rentcheck():
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify(rcwalk.create_walkthrough(d.get("lease_id"), d.get("staff_id"), d.get("due_date"),
+                                                 d.get("author") or ""))
+    except Exception as e:
+        store.log("schedule", "Couldn't create the RentCheck walkthrough: %s" % e, ok=False, ref=d.get("lease_id") or "")
+        return _err(e)
 
 
 @bp.route("/api/schedule/refresh", methods=["POST"])
@@ -468,11 +489,88 @@ def api_notes():
     return jsonify({"ok": True, "notes": store.notes_by_lease().get(str(d["lease_id"]), [])})
 
 
+# ---------- message templates ----------
+@bp.route("/templates")
+def templates_page():
+    return render_template("templates.html")
+
+
+@bp.route("/api/templates", methods=["GET", "POST"])
+def api_templates():
+    if request.method == "POST":
+        d = request.get_json(silent=True) or {}
+        msgtemplates.save(d.get("templates") or {}, d.get("author") or "")
+    return jsonify({"templates": msgtemplates.all_templates(), "defaults": msgtemplates.DEFAULTS,
+                    "labels": msgtemplates.LABELS, "placeholders": msgtemplates.PLACEHOLDERS,
+                    "email_from": contact.EMAIL_FROM, "can_email": contact.email_configured()})
+
+
+def _walkthrough_messages(lease_id):
+    r = contact.lease_recipients(lease_id)
+    ctx = {"first_names": msgtemplates.first_names(r["tenants"]), "address": r["address"]}
+    return r, {"text": msgtemplates.render(msgtemplates.get("walkthrough_text"), ctx, r["pets"]),
+               "subject": msgtemplates.render(msgtemplates.get("walkthrough_email_subject"), ctx, r["pets"]),
+               "email": msgtemplates.render(msgtemplates.get("walkthrough_email_body"), ctx, r["pets"])}
+
+
+@bp.route("/api/templates/preview", methods=["POST"])
+def api_templates_preview():
+    d = request.get_json(silent=True) or {}
+    try:
+        r, msgs = _walkthrough_messages(d.get("lease_id"))
+        return jsonify(dict(msgs, phones=r["phones"], emails=r["emails"], pets=r["pets"],
+                            tenants=[t.get("name") for t in r["tenants"]]))
+    except Exception as e:
+        return _err(e)
+
+
+@bp.route("/api/templates/test", methods=["POST"])
+def api_templates_test():
+    d = request.get_json(silent=True) or {}
+    to = (d.get("to") or "").strip()
+    if "@" not in to:
+        return _err("Enter the email address to send the test to.")
+    ctx = {"first_names": "Pat and Sam", "address": "1904 Hardie St"}
+    try:
+        contact.send_email([to], "[Test] " + msgtemplates.render(msgtemplates.get("walkthrough_email_subject"), ctx),
+                           msgtemplates.render(msgtemplates.get("walkthrough_email_body"), ctx, bool(d.get("pets"))),
+                           ref="template test")
+        return jsonify({"ok": True, "from": contact.EMAIL_FROM})
+    except Exception as e:
+        return _err(e)
+
+
+@bp.route("/api/contact/send", methods=["POST"])
+def api_contact_send():
+    """Text and/or email the tenants on a lease. Recipients come from the lease on the server (no co-signers)."""
+    d = request.get_json(silent=True) or {}
+    lease_id = d.get("lease_id")
+    if not lease_id:
+        return _err("lease_id is required")
+    r = contact.lease_recipients(lease_id)
+    out = {}
+    if "text" in (d.get("channels") or []):
+        try:
+            out["text"] = {"ok": True, "to": contact.send_text(r["phones"], d.get("text") or "", ref=lease_id)}
+        except Exception as e:
+            store.log("contact", "Text failed: %s" % e, ok=False, ref=lease_id)
+            out["text"] = {"ok": False, "error": str(e)}
+    if "email" in (d.get("channels") or []):
+        try:
+            out["email"] = {"ok": True, "to": contact.send_email(r["emails"], d.get("subject") or "",
+                                                                d.get("email") or "", ref=lease_id)}
+        except Exception as e:
+            store.log("contact", "Email failed: %s" % e, ok=False, ref=lease_id)
+            out["email"] = {"ok": False, "error": str(e)}
+    return jsonify(out)
+
+
 @bp.route("/api/contact/text", methods=["POST"])
 def api_contact_text():
     d = request.get_json(silent=True) or {}
     try:
-        to = contact.send_text(d.get("phones") or [], d.get("body") or "", ref=d.get("lease_id") or "")
+        phones = contact.lease_recipients(d["lease_id"])["phones"] if d.get("lease_id") else (d.get("phones") or [])
+        to = contact.send_text(phones, d.get("body") or "", ref=d.get("lease_id") or "")
         return jsonify({"ok": True, "to": to})
     except Exception as e:
         store.log("contact", "Text failed: %s" % e, ok=False, ref=d.get("lease_id") or "")
@@ -483,8 +581,8 @@ def api_contact_text():
 def api_contact_email():
     d = request.get_json(silent=True) or {}
     try:
-        to = contact.send_email(d.get("emails") or [], d.get("subject") or "", d.get("body") or "",
-                                ref=d.get("lease_id") or "")
+        emails = contact.lease_recipients(d["lease_id"])["emails"] if d.get("lease_id") else (d.get("emails") or [])
+        to = contact.send_email(emails, d.get("subject") or "", d.get("body") or "", ref=d.get("lease_id") or "")
         return jsonify({"ok": True, "to": to})
     except Exception as e:
         store.log("contact", "Email failed: %s" % e, ok=False, ref=d.get("lease_id") or "")
