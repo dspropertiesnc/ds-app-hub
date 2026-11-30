@@ -752,8 +752,13 @@ def undo_unit(unit_id, author=""):
         if not c.get("id"):
             errors.append("%s: no id recorded, remove it by hand" % c.get("type"))
             continue
-        status, resp = rv._send("DELETE", "/properties/%s/units/%s/appliances/%s" % (int(pid), int(uid), int(c["id"])),
-                                {})
+        status, resp = 404, ""
+        for path in ("/properties/units/appliances/%s", "/properties/%s/units/%s/appliances/%s",
+                     "/appliances/%s", "/properties/appliances/%s"):
+            args = (int(c["id"]),) if path.count("%s") == 1 else (int(pid), int(uid), int(c["id"]))
+            status, resp = rv._send("DELETE", path % args, {})
+            if status not in (404, 405):
+                break
         if status >= 300:
             errors.append("%s: Rentvine said %s %s" % (c.get("type"), status, str(resp)[:200]))
         else:
