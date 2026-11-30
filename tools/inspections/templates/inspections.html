@@ -305,9 +305,12 @@ async function loadStuck(){
     const st = d.settings;
     if(!$("#stHour").options.length){ for(let h = 5; h <= 18; h++){ const o = document.createElement("option"); o.value = h; o.textContent = (h % 12 || 12) + (h < 12 ? " AM" : " PM"); $("#stHour").appendChild(o); } }
     $("#stChannels").value = st.channels; $("#stHour").value = st.hour; $("#stDays").value = st.days;
-    const items = d.items || [];
-    $("#stList").innerHTML = items.length ? `<table><thead><tr><th>Property</th><th>Inspection</th><th>Done</th><th>Was due</th><th>Inspector</th><th></th></tr></thead><tbody>` + items.map(i => `<tr class="${i.ignored ? "muted" : ""}"><td><a href="${esc(i.url)}" target="_blank">${esc(i.address)}</a></td><td>${esc(i.template)}${i.status !== "Started" ? ` <span class="tag">${esc(i.status)}</span>` : ""}</td><td>${i.progress}%</td><td>${esc(i.due)}</td><td>${esc(i.inspector)}${i.inspector_id ? "" : ' <span class="err">(not on the inspector list)</span>'}</td><td><button class="sec" data-stig="${esc(i.id)}" data-on="${i.ignored ? 0 : 1}" data-addr="${esc(i.address)}">${i.ignored ? "Remind again" : "Stop reminding"}</button></td></tr>`).join("") + `</tbody></table>` + (d.last_sent ? `<p class="help">Last daily reminder: ${esc(d.last_sent)}</p>` : "")
-      : `<p class="muted">Nothing started and left unsubmitted.</p>`;
+    const all = d.items || [], items = all.filter(i => !i.ignored), off = all.filter(i => i.ignored);
+    const row = i => `<tr class="${i.ignored ? "muted" : ""}"><td><a href="${esc(i.url)}" target="_blank">${esc(i.address)}</a></td><td>${esc(i.template)}${i.status !== "Started" ? ` <span class="tag">${esc(i.status)}</span>` : ""}</td><td>${i.progress}%</td><td>${esc(i.due)}</td><td>${esc(i.inspector)}${i.inspector_id ? "" : ' <span class="err">(not on the inspector list)</span>'}</td><td><button class="sec" data-stig="${esc(i.id)}" data-on="${i.ignored ? 0 : 1}" data-addr="${esc(i.address)}" title="${i.ignored ? "Show it here and remind the inspector again" : "Stops the reminders and hides it here. Nothing changes in RentCheck."}">${i.ignored ? "Put back" : "Take off list"}</button></td></tr>`;
+    const head = `<table><thead><tr><th>Property</th><th>Inspection</th><th>Done</th><th>Was due</th><th>Inspector</th><th></th></tr></thead><tbody>`;
+    $("#stList").innerHTML = (items.length ? head + items.map(row).join("") + `</tbody></table>` : `<p class="muted">Nothing started and left unsubmitted.</p>`)
+      + (off.length ? `<details style="margin-top:8px"><summary class="help">Taken off the list (${off.length}): ${off.map(i => esc(i.address)).join(", ")}</summary>${head}${off.map(row).join("")}</tbody></table></details>` : "")
+      + (d.last_sent ? `<p class="help">Last daily reminder: ${esc(d.last_sent)}</p>` : "");
     document.querySelectorAll("[data-stig]").forEach(b => b.onclick = async () => { await api("stuck/ignore", {id: b.dataset.stig, on: b.dataset.on === "1", address: b.dataset.addr}); loadStuck(); load(); });
   }catch(e){ $("#stList").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 }

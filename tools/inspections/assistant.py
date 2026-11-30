@@ -129,7 +129,9 @@ def _call(name, args, author):
         return {k: r.get(k) for k in ("id", "address", "start", "end", "status", "result")}
     if name == "unsubmitted_inspections":
         from . import stuck
-        return {"settings": stuck.settings(), "items": stuck.find()}
+        items = stuck.find()
+        return {"settings": stuck.settings(), "items": [i for i in items if not i["ignored"]],
+                "taken_off_list": [i["address"] for i in items if i["ignored"]]}
     if name == "new_property_reviews":
         from . import newprop
         return {"mode": newprop.mode(), "reviews": [
