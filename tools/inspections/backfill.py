@@ -459,6 +459,14 @@ def read_inspection(insp, extra):
 
 
 # ---------- merging readings, fill-only ----------
+JUNK_RX = re.compile(r"^\W*(n/?a|none|unknown|unk|not applicable|not shown|not visible|not available|not found|"
+                     r"not legible|illegible|unreadable|tbd|blank|-+|\?+)\W*$", re.I)
+
+
+def _junk(v):
+    return not (v or "").strip() or bool(JUNK_RX.match(v.strip())) or "<unknown>" in v.lower()
+
+
 def _n(v):
     return re.sub(r"[^a-z0-9]", "", (v or "").lower())
 
@@ -488,7 +496,7 @@ def merge(fields, appliances, readings, extra=()):
 
     def fill_field(name, value, src):
         value = (value or "").strip()
-        if not value or name not in fields:
+        if _junk(value) or name not in fields:
             return
         if now.get(name):
             if _n(now[name]) != _n(value) and not newprop.similar_text(now[name], value) and not (
@@ -538,6 +546,9 @@ def merge(fields, appliances, readings, extra=()):
                   "model": "" if low else (a.get("model") or "").strip(),
                   "serial": "" if low else (a.get("serial") or "").strip(),
                   "description": newprop._fuel_text(a.get("fuel"))}
+            for k in ("brand", "model", "serial"):
+                if _junk(it[k]):
+                    it[k] = ""
             if it["model"] and _n(it["model"]) == _n(it["brand"]):
                 it["model"] = ""
             items.append(it)
@@ -670,8 +681,8 @@ def apply_unit(unit_id, author=""):
         if not c:
             errors.append("No '%s' field on this unit in Rentvine" % f["field"])
             continue
-        if str(c[2] or "").strip():
-            continue                                   # someone filled it since the dry run: leave it
+        if str(c[2] or "").strip() or _junk(f["value"]):
+            continue                                   # filled since the dry run (leave it), or not a real value
         by_cat.setdefault(c[1], []).append((c[0], f["field"], f["value"]))
     for cat, items in by_cat.items():
         body = {fid: v for fid, _, v in items}
@@ -692,7 +703,7 @@ def apply_unit(unit_id, author=""):
             if not t:
                 errors.append("%s: the appliance is no longer in Rentvine" % a["type"])
                 continue
-            body = {keymap[k]: v for k, v in a["fill"].items() if v and not (t.get(k) or "").strip()}
+            body = {keymap[k]: v for k, v in a["fill"].items() if not _junk(v) and not (t.get(k) or "").strip()}
             if not body:
                 continue
             status, resp = rv._send("POST", "/properties/%s/units/%s/appliances/%s" % (int(pid), int(uid),
