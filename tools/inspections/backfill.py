@@ -31,7 +31,7 @@ FIELDS = newprop.FIELDS
 CORE_FIELDS = ["Filter 1 Size", "Filter 1 Location", "Water Shutoff Location"]
 FUEL_TYPES = {2, 7, 9, 11, 13, 15}          # dryer, HVAC, oven, stove, water heater, furnace
 MAX_READS = int(os.getenv("BACKFILL_MAX_READS", "3"))      # inspections read per unit
-WORKERS = int(os.getenv("BACKFILL_WORKERS", "2"))
+WORKERS = int(os.getenv("BACKFILL_WORKERS", "4"))
 FAMILIES = {7: "hvac", 15: "hvac", 16: "hvac", 17: "hvac", 9: "cook", 11: "cook"}
 NEW_PROP_RX = re.compile(r"new\s+(vacant|occupied)\s+property", re.I)
 
