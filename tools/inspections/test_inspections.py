@@ -968,3 +968,15 @@ def test_backfill_extra_filter_added_when_report_agrees():
     p = backfill.merge(fields, [], [(_insp("D&S Biannual Walkthrough", "2026-10-01"), ex)])
     got = {f["field"]: f["value"] for f in p["fields"]}
     assert got == {"Filter 2 Size": "14x20x1", "Filter 2 Location": "Primary bedroom"}
+
+
+def test_backfill_ignores_placeholder_values():
+    from tools.inspections import backfill
+    ex = {"filters": [], "water_shutoff": "<UNKNOWN>", "appliances": [
+        {"type": "Dishwasher", "brand": "Bosch", "model": "N/A", "serial": "Not visible", "fuel": "unknown",
+         "confidence": "high"}]}
+    p = backfill.merge(_bf_fields(), [], [(_insp("D&S Biannual Walkthrough", "2026-03-23"), ex)])
+    assert p["fields"] == []
+    assert p["appliances"][0]["model"] == "" and p["appliances"][0]["serial"] == ""
+    ex2 = dict(ex, water_shutoff="Not applicable")
+    assert backfill.merge(_bf_fields(), [], [(_insp("D&S Move-in", "2026-03-23"), ex2)])["fields"] == []
