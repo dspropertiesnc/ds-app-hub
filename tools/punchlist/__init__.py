@@ -1,4 +1,4 @@
-import os, re, uuid, shutil, tempfile, json, smtplib, ssl
+import os, re, uuid, shutil, tempfile, json, smtplib, ssl, time, gc
 from email.message import EmailMessage
 try:
     import pillow_heif; pillow_heif.register_heif_opener()
@@ -15,8 +15,29 @@ bp = Blueprint("punchlist", __name__, url_prefix="/punchlist", template_folder="
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOGO = os.path.normpath(os.path.join(HERE, "..", "..", "static", "logo.png"))
-JOBS = os.environ.get("PUNCHLIST_TMP", os.path.join(tempfile.gettempdir(), "punchlist_jobs"))
+def _jobs_dir():
+    """Photos live on the persistent disk when there is one, so a restart or redeploy mid-turn
+    doesn't wipe them. Falls back to the temp dir locally."""
+    if os.environ.get("PUNCHLIST_TMP"):
+        return os.environ["PUNCHLIST_TMP"]
+    if os.path.isdir("/var/data") and os.access("/var/data", os.W_OK):
+        return "/var/data/punchlist_jobs"
+    return os.path.join(tempfile.gettempdir(), "punchlist_jobs")
+
+JOBS = _jobs_dir()
 os.makedirs(JOBS, exist_ok=True)
+KEEP_DAYS = 14   # old jobs are deleted so the shared 1 GB disk doesn't fill
+
+
+def _cleanup_old_jobs():
+    cutoff = time.time() - KEEP_DAYS * 86400
+    try:
+        for name in os.listdir(JOBS):
+            p = os.path.join(JOBS, name)
+            if os.path.isdir(p) and os.path.getmtime(p) < cutoff:
+                shutil.rmtree(p, ignore_errors=True)
+    except OSError:
+        pass
 
 META = {"name": "Unit Turn Punchlist", "desc": "Turn a rough checklist + photos into a formatted punchlist (Word).",
         "url": "/punchlist/", "group": "Maintenance & Turns", "icon": "\U0001F9F0", "ready": True}
@@ -31,9 +52,15 @@ def _kind_dir(job, kind):
     d = os.path.join(JOBS, job, kind); os.makedirs(d, exist_ok=True); return d
 
 def _resize_save(fileobj, dst, box=1400, q=82):
-    im = Image.open(fileobj); im = ImageOps.exif_transpose(im); im.thumbnail((box, box))
-    if im.mode in ("RGBA", "P"): im = im.convert("RGB")
-    im.save(dst, "JPEG", quality=q)
+    with Image.open(fileobj) as src:
+        if src.format == "JPEG":
+            src.draft("RGB", (box * 2, box * 2))   # decode a big JPEG at reduced size: far less memory
+        im = ImageOps.exif_transpose(src)
+        im.thumbnail((box, box))
+        if im.mode in ("RGBA", "P", "LA", "I;16"): im = im.convert("RGB")
+        im.save(dst, "JPEG", quality=q)
+        im.close()
+    gc.collect()
 
 @bp.route("/")
 def index():
@@ -47,6 +74,8 @@ def upload():
     f = request.files.get("photo")
     if not f or not f.filename: return jsonify({"error": "no file"}), 400
     pid = uuid.uuid4().hex[:12]
+    if pid.startswith("0"):              # ~1 in 16 uploads: prune jobs older than KEEP_DAYS
+        _cleanup_old_jobs()
     dst = os.path.join(_kind_dir(job, kind), pid + ".jpg")
     try: _resize_save(f.stream, dst)
     except Exception as e: return jsonify({"error": "bad image: %s" % e}), 400
