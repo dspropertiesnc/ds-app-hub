@@ -5,7 +5,7 @@ organized by task. One URL, one login, consistent branding.
 
 ## What's here
 - Home dashboard (`/`) — tool cards grouped by workflow (Maintenance, Marketing, ...).
-- Unit Turn Punchlist tool (`/punchlist/`) — the first tool, fully working.
+- Punchlist Generator (`/punchlist/`) — the first tool, fully working.
 - Make-Ready Inspection (`/makeready/`) — guided walkthrough that produces the punchlist.
 - Shared team login (optional).
 

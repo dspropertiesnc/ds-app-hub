@@ -39,7 +39,7 @@ def _cleanup_old_jobs():
     except OSError:
         pass
 
-META = {"name": "Unit Turn Punchlist", "desc": "Turn a rough checklist + photos into a formatted punchlist (Word).",
+META = {"name": "Punchlist Generator", "desc": "Turn a rough checklist + photos into a formatted punchlist (Word).",
         "url": "/punchlist/", "group": "Maintenance & Turns", "icon": "\U0001F9F0", "ready": True}
 
 HEX = "0123456789abcdef"
