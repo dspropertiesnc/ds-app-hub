@@ -52,11 +52,15 @@ def _access(doc, text):
         bp = doc.add_paragraph(); _sp(bp, 1, 1); bp.paragraph_format.left_indent = Inches(0.1)
         rr = bp.add_run(line.strip()); rr.font.size = Pt(10.5)
 
-def _item(doc,task,note=None,done=False):
+PRIORITY_RED=RGBColor(0xb3,0x26,0x1e)
+
+def _item(doc,task,note=None,done=False,priority=False):
     p=doc.add_paragraph(); _sp(p,3,1); p.paragraph_format.left_indent=Inches(0.1)
     box=p.add_run("☑ " if done else "☐ "); box.font.name="Segoe UI Symbol"; box.font.size=Pt(12)
     rf=box._element.rPr.rFonts; rf.set(qn('w:ascii'),"Segoe UI Symbol"); rf.set(qn('w:hAnsi'),"Segoe UI Symbol")
-    t=p.add_run(task); t.font.size=Pt(10.5)
+    if priority:
+        tag=p.add_run("PRIORITY  "); tag.bold=True; tag.font.size=Pt(9.5); tag.font.color.rgb=PRIORITY_RED
+    t=p.add_run(task); t.font.size=Pt(10.5); t.bold=bool(priority)
     if done:
         d=p.add_run("   — completed"); d.italic=True; d.font.size=Pt(9.5); d.font.color.rgb=SUB_GRAY
     if note:
@@ -91,12 +95,17 @@ def build(spec,out_path,photo_dir="",logo_path=None):
     _title(doc,spec["title"],spec.get("subtitle",""),logo_path)
     if spec.get("access"):
         _access(doc, spec["access"])
+    n_pri=sum(1 for sec in spec["sections"] for sub in sec.get("subsections",[]) for it in sub.get("items",[]) if it.get("priority"))
+    if n_pri:
+        lp=doc.add_paragraph(); _sp(lp,4,6)
+        a=lp.add_run("PRIORITY"); a.bold=True; a.font.size=Pt(10); a.font.color.rgb=PRIORITY_RED
+        b=lp.add_run("  = strongly suggested or mandatory repair (%d marked below)." % n_pri); b.font.size=Pt(10)
     for sec in spec["sections"]:
         _h1(doc,sec["name"])
         for sub in sec.get("subsections",[]):
             _h2(doc,sub["name"])
             for it in sub.get("items",[]):
-                _item(doc,it["task"],it.get("note"),it.get("done",False))
+                _item(doc,it["task"],it.get("note"),it.get("done",False),it.get("priority",False))
         photos=[]
         for p in sec.get("photos",[]):
             path,cap=(p if isinstance(p,(tuple,list)) else (p,None))
