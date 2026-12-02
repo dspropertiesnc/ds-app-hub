@@ -52,11 +52,19 @@ def _access(doc, text):
         bp = doc.add_paragraph(); _sp(bp, 1, 1); bp.paragraph_format.left_indent = Inches(0.1)
         rr = bp.add_run(line.strip()); rr.font.size = Pt(10.5)
 
-def _item(doc,task,note=None,done=False):
+PRIORITY_RED=RGBColor(0xb3,0x26,0x1e)
+
+def _item(doc,task,note=None,done=False,priority=False):
     p=doc.add_paragraph(); _sp(p,3,1); p.paragraph_format.left_indent=Inches(0.1)
     box=p.add_run("☑ " if done else "☐ "); box.font.name="Segoe UI Symbol"; box.font.size=Pt(12)
     rf=box._element.rPr.rFonts; rf.set(qn('w:ascii'),"Segoe UI Symbol"); rf.set(qn('w:hAnsi'),"Segoe UI Symbol")
+    # * = strongly suggested (bold star); ** = required (bold red stars, red text). Marked on the typed list.
+    lvl = 2 if priority == 2 else (1 if priority else 0)
+    if lvl:
+        tag=p.add_run("*" * lvl + " "); tag.bold=True; tag.font.size=Pt(15)
+        if lvl == 2: tag.font.color.rgb=PRIORITY_RED
     t=p.add_run(task); t.font.size=Pt(10.5)
+    if lvl == 2: t.font.color.rgb=PRIORITY_RED
     if done:
         d=p.add_run("   — completed"); d.italic=True; d.font.size=Pt(9.5); d.font.color.rgb=SUB_GRAY
     if note:
@@ -91,12 +99,13 @@ def build(spec,out_path,photo_dir="",logo_path=None):
     _title(doc,spec["title"],spec.get("subtitle",""),logo_path)
     if spec.get("access"):
         _access(doc, spec["access"])
+
     for sec in spec["sections"]:
         _h1(doc,sec["name"])
         for sub in sec.get("subsections",[]):
             _h2(doc,sub["name"])
             for it in sub.get("items",[]):
-                _item(doc,it["task"],it.get("note"),it.get("done",False))
+                _item(doc,it["task"],it.get("note"),it.get("done",False),it.get("priority",False))
         photos=[]
         for p in sec.get("photos",[]):
             path,cap=(p if isinstance(p,(tuple,list)) else (p,None))

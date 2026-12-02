@@ -52,6 +52,7 @@
   .clearbtn:hover{background:#f3ece0}
   .spin{display:inline-block;width:16px;height:16px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:s .8s linear infinite;vertical-align:-3px;margin-right:8px}
   @keyframes s{to{transform:rotate(360deg)}}
+  .ph.missing{outline:2px dashed #b3261e} .ph.missing::after{content:"Photo missing: remove and re-add";position:absolute;left:4px;right:4px;top:40%;font-size:11px;color:#b3261e;background:#fff;text-align:center}
 </style>
 </head>
 <body>
@@ -82,6 +83,7 @@ Smoke detectors (3) - completed while at property"></textarea>
   <div class="tip"><b>Adding several photos:</b> the quickest way is to take them all in your phone&rsquo;s Camera app first, then tap below and choose <b>Photo Library</b> to select them all at once. You can keep adding more batches between checklist edits.</div>
   <label class="addbtn" for="filein">+ Add property photos</label>
   <input id="filein" type="file" accept="image/*" multiple style="display:none">
+  <div id="uploadmsg"></div>
   <div class="photos" id="photos"></div>
 
   <button id="go">Generate punchlist</button>
@@ -115,19 +117,53 @@ function resetAll(){
 
 const photosEl=document.getElementById('photos');
 
-async function uploadOne(file){
-  const fd=new FormData(); fd.append('job',state.job); fd.append('kind','property'); fd.append('photo',file, file.name||'photo.jpg');
-  const r=await fetch('upload',{method:'POST',body:fd});
-  if(!r.ok){ throw new Error('upload failed'); }
-  return (await r.json()).id;
+// Shrink each photo in the browser before upload: phone photos are 3-5 MB; this sends ~300 KB.
+// Falls back to the original file if the browser can't decode it (e.g. HEIC on desktop Chrome).
+const MAX_SIDE=1600;
+async function shrink(file){
+  try{
+    if(!window.createImageBitmap) return file;
+    const bmp=await createImageBitmap(file,{imageOrientation:'from-image'});
+    const k=Math.min(1, MAX_SIDE/Math.max(bmp.width,bmp.height));
+    const c=document.createElement('canvas'); c.width=Math.round(bmp.width*k); c.height=Math.round(bmp.height*k);
+    c.getContext('2d').drawImage(bmp,0,0,c.width,c.height); if(bmp.close) bmp.close();
+    const blob=await new Promise(res=>c.toBlob(res,'image/jpeg',0.85));
+    return (blob && blob.size>0) ? blob : file;
+  }catch(e){ return file; }
 }
+async function uploadOne(file){
+  const body=await shrink(file);
+  let lastErr;
+  for(let attempt=0; attempt<3; attempt++){
+    if(attempt) await new Promise(r=>setTimeout(r, 1500*attempt));
+    try{
+      const fd=new FormData(); fd.append('job',state.job); fd.append('kind','property');
+      fd.append('photo', body, (file.name||'photo').replace(/\.[^.]+$/,'')+'.jpg');
+      const r=await fetch('upload',{method:'POST',body:fd});
+      if(r.ok) return (await r.json()).id;
+      lastErr=new Error('HTTP '+r.status);
+      if(r.status===400) break;           // a bad image won't get better on retry
+    }catch(e){ lastErr=e; }
+  }
+  throw lastErr||new Error('upload failed');
+}
+let failedNames=[];
 async function handleAdd(files){
   for(const f of files){
     pending++; renderPending(); syncGo();
     try{ const id=await uploadOne(f); state.items.push({id,tag:'interior'}); save(); }
-    catch(e){ /* skip failed */ }
+    catch(e){ failedNames.push(f.name||'photo'); }
     pending--; syncGo(); render();
   }
+  showUploadIssues();
+}
+function showUploadIssues(){
+  const el=document.getElementById('uploadmsg'); if(!el) return;
+  if(!failedNames.length){ el.innerHTML=''; return; }
+  el.innerHTML='<div class="warn">'+failedNames.length+' photo'+(failedNames.length>1?'s':'')+' didn\'t upload ('+
+    failedNames.slice(0,5).map(n=>n.replace(/[<>&]/g,'')).join(', ')+(failedNames.length>5?', \u2026':'')+
+    '). Tap <b>Add photos</b> and pick just those again.</div>';
+  failedNames=[];
 }
 document.getElementById('filein').addEventListener('change',e=>{ const fs=[...e.target.files]; e.target.value=''; handleAdd(fs); });
 
@@ -139,7 +175,10 @@ function render(){
   photosEl.innerHTML='';
   state.items.forEach((it,i)=>{
     const d=document.createElement('div'); d.className='ph';
-    const img=document.createElement('img'); img.src=thumb(it.id); img.onerror=()=>{state.items.splice(i,1);save();render();}; d.appendChild(img);
+    const img=document.createElement('img'); img.src=thumb(it.id);
+    img.onerror=()=>{ if(!img.dataset.retried){ img.dataset.retried='1'; setTimeout(()=>{ img.src=thumb(it.id)+'?r='+Date.now(); },1500); }
+      else { d.classList.add('missing'); img.alt='Photo missing'; } };
+    d.appendChild(img);
     const x=document.createElement('button'); x.className='x'; x.textContent='×'; x.onclick=()=>{state.items.splice(i,1);save();render();}; d.appendChild(x);
     const t=document.createElement('div'); t.className='toggle';
     const bi=document.createElement('button'); bi.textContent='Inside';
