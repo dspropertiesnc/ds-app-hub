@@ -233,6 +233,8 @@ document.getElementById('go').onclick=async()=>{
   const res=document.getElementById('result');
   if(!state.checklist.trim()){res.style.display='block';res.innerHTML='<b>Please enter a checklist.</b>';return;}
   if(pending>0){res.style.display='block';res.innerHTML='<b>Please wait — photos are still saving.</b>';return;}
+  const gone=photosEl.querySelectorAll('.ph.missing').length;
+  if(gone && !confirm(gone+' photo'+(gone>1?'s are':' is')+' no longer saved on the server (outlined in red) and won\'t be in the punchlist. Generate anyway?\n\nTap Cancel to remove them and add them again first.')) return;
   const btn=document.getElementById('go'); btn.dataset.busy='1'; btn.disabled=true; btn.innerHTML='<span class="spin"></span>Generating…';
   const fd=new FormData();
   fd.append('job',state.job); fd.append('address',state.address); fd.append('checklist',state.checklist); fd.append('access',state.access||'');
@@ -242,7 +244,9 @@ document.getElementById('go').onclick=async()=>{
     const j=await r.json();
     if(!r.ok){throw new Error(j.error||'Generation failed');}
     lastJob=j.job;
-    let html='<b>Punchlist ready.</b><div class="dl">';
+    let html='<b>Punchlist ready.</b>';
+    if(j.photos_missing) html+='<div class="warn"><b>'+j.photos_missing+' of '+(j.photos_missing+j.photos_used)+' photos were missing</b> from the server and are not in this punchlist. Remove the red-outlined photos, add them again, and regenerate.</div>';
+    html+='<div class="dl">';
     html+='<a href="download/'+j.job+'/docx">Download Word (.docx)</a></div>';
     html+='<div class="emailhead">Email a copy</div><div class="emailrow">';
     html+='<button class="emailbtn" data-t="info">info@dspropertiesnc.com</button>';

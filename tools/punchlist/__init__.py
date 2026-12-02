@@ -105,12 +105,13 @@ def generate():
     if not checklist and not cl:
         return jsonify({"error": "Type a checklist or add a photo of one."}), 400
     pdir = _kind_dir(job, "property"); cdir = _kind_dir(job, "checklist")
-    interior, exterior = [], []
+    interior, exterior, missing = [], [], 0
     for it in prop:
         pid = _safe_id(it.get("id")); tag = it.get("tag")
         if not pid: continue
         fn = pid + ".jpg"
-        if not os.path.exists(os.path.join(pdir, fn)): continue
+        if not os.path.exists(os.path.join(pdir, fn)):
+            missing += 1; continue
         (exterior if tag == "exterior" else interior).append(fn)
     checklist_images = []
     for cid in cl:
@@ -130,6 +131,7 @@ def generate():
     except Exception:
         pass
     return jsonify({"job": job, "mode": mode, "docx": True, "pdf": False,
+                    "photos_used": len(interior) + len(exterior), "photos_missing": missing,
                     "sections": [{"name": s["name"],
                                   "subs": [{"name": ss["name"], "count": len(ss.get("items", []))} for ss in s.get("subsections", [])],
                                   "photos": len(s.get("photos", []))} for s in spec["sections"]]})
