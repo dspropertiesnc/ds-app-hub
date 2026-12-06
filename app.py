@@ -1,5 +1,5 @@
 import os, hmac, hashlib, time, datetime
-from flask import Flask, render_template, request, session, redirect, url_for, jsonify
+from flask import Flask, render_template, request, session, redirect, url_for, jsonify, send_from_directory
 from tools import memlog
 from tools.punchlist import bp as punchlist_bp, META as PUNCHLIST_META
 from tools.makeready import bp as makeready_bp, META as MAKEREADY_META
@@ -61,7 +61,7 @@ def gate():
     if session.get("auth"):
         return
     p = request.path
-    if p.startswith("/static") or p.startswith("/login") or p == "/healthz":
+    if p.startswith("/static") or p.startswith("/login") or p in PUBLIC_PATHS:
         return
     if p.startswith("/inspections/mcp"):   # Claude connector: checks its own token (tools/inspections/mcp.py)
         return
@@ -75,6 +75,44 @@ def gate():
 def healthz():
     # Render's health check (every few seconds). Tiny, no template, and open even when the hub has a password.
     return "ok", 200, {"Content-Type": "text/plain", "Cache-Control": "no-store"}
+
+# ---- App icon (home screen + browser tab): the D&S badge in static/icons, linked from templates/_icons.html ----
+ICONS = os.path.join(app.static_folder, "icons")
+MANIFEST = {
+    "name": "Doss & Spaulding Tools",
+    "short_name": "D&S Tools",
+    "start_url": "/",
+    "scope": "/",
+    "display": "browser",          # opens like a normal browser tab, so downloads, printing and sign-in work as before
+    "background_color": "#ffffff",
+    "theme_color": "#ffffff",
+    "icons": [
+        {"src": "/static/icons/icon-192.png?v=2", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+        {"src": "/static/icons/icon-512.png?v=2", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+        {"src": "/static/icons/icon-maskable-512.png?v=2", "sizes": "512x512", "type": "image/png",
+         "purpose": "maskable"},
+    ],
+}
+
+@app.route("/manifest.webmanifest")
+def manifest():
+    resp = jsonify(MANIFEST)
+    resp.mimetype = "application/manifest+json"
+    return resp
+
+@app.route("/favicon.ico")
+def favicon():
+    return send_from_directory(ICONS, "favicon.ico", max_age=86400)
+
+@app.route("/apple-touch-icon.png")
+@app.route("/apple-touch-icon-precomposed.png")
+def apple_touch_icon():
+    # Phones ask for these at the site root when a page doesn't link an icon.
+    return send_from_directory(ICONS, "apple-touch-icon.png", max_age=86400)
+
+# Open without the team password: Render's health check and the icon files a phone fetches before sign-in.
+PUBLIC_PATHS = {"/healthz", "/manifest.webmanifest", "/favicon.ico", "/apple-touch-icon.png",
+                "/apple-touch-icon-precomposed.png"}
 
 @app.route("/")
 def home():
