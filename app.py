@@ -87,9 +87,9 @@ MANIFEST = {
     "background_color": "#ffffff",
     "theme_color": "#ffffff",
     "icons": [
-        {"src": "/static/icons/icon-192.png?v=1", "sizes": "192x192", "type": "image/png", "purpose": "any"},
-        {"src": "/static/icons/icon-512.png?v=1", "sizes": "512x512", "type": "image/png", "purpose": "any"},
-        {"src": "/static/icons/icon-maskable-512.png?v=1", "sizes": "512x512", "type": "image/png",
+        {"src": "/static/icons/icon-192.png?v=2", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+        {"src": "/static/icons/icon-512.png?v=2", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+        {"src": "/static/icons/icon-maskable-512.png?v=2", "sizes": "512x512", "type": "image/png",
          "purpose": "maskable"},
     ],
 }
