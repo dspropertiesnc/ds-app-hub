@@ -12,6 +12,7 @@ from tools.owner_packet import bp as owner_packet_bp, META as OWNER_PACKET_META
 from tools.screening_calc import bp as screening_calc_bp, META as SCREENING_CALC_META
 from tools.invoices import bp as invoices_bp, META as INVOICES_META
 from tools.inspections import bp as inspections_bp, META as INSPECTIONS_META, SCHEDULE_META, APPOINTMENTS_META
+from tools.rentcomps import bp as rentcomps_bp, META as RENTCOMPS_META
 
 app = Flask(__name__)
 APP_PASSWORD = os.environ.get("APP_PASSWORD")  # unset = open (local/dev)
@@ -44,12 +45,13 @@ app.register_blueprint(owner_packet_bp)
 app.register_blueprint(screening_calc_bp)
 app.register_blueprint(invoices_bp)
 app.register_blueprint(inspections_bp)
+app.register_blueprint(rentcomps_bp)
 
 # ---- Tool registry, grouped by workflow. Add a card here for each new tool. ----
 TOOL_GROUPS = [
     {"group": "Maintenance & Turns", "items": [SCHEDULE_META, APPOINTMENTS_META, INSPECTIONS_META, MAKEREADY_META, PUNCHLIST_META]},
     {"group": "Marketing", "items": [LISTING_INPUT_META, LISTINGS_META]},
-    {"group": "Leasing & Contracts", "items": [SCREENING_CALC_META, RENEWALS_META, CONTRACTS_META, EVICTION_META]},
+    {"group": "Leasing & Contracts", "items": [SCREENING_CALC_META, RENTCOMPS_META, RENEWALS_META, CONTRACTS_META, EVICTION_META]},
     {"group": "Accounting", "items": [INVOICES_META]},
     {"group": "New Business", "items": [OWNER_PACKET_META]},
 ]
@@ -64,6 +66,8 @@ def gate():
     if p.startswith("/static") or p.startswith("/login") or p in PUBLIC_PATHS:
         return
     if p.startswith("/inspections/mcp"):   # Claude connector: checks its own token (tools/inspections/mcp.py)
+        return
+    if p.startswith("/rent-comps/mcp"):    # Claude connector: checks its own token (tools/rentcomps/mcp.py)
         return
     if p.startswith("/inspections/visit/"):   # tenants' appointment link: the unguessable token is the key
         return

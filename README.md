@@ -34,7 +34,7 @@ python app.py                               # http://localhost:5000
 - **Login**: with `APP_PASSWORD` set, every page asks for the team password once; people stay signed in for
   30 days on that device. Changing the password signs everyone out. Open without the password: `/healthz`,
   `/static`, the tenants' appointment links (`/inspections/visit/<token>`) and the Claude connector
-  (`/inspections/mcp/<token>`), which check their own tokens. The login cookie is signed with `SECRET_KEY`
+  (`/inspections/mcp/<token>`, `/rent-comps/mcp/<token>`), which check their own tokens. The login cookie is signed with `SECRET_KEY`
   (Render generates it); if that's unset, a key derived from `APP_PASSWORD` is used.
 - **Health check**: Render calls `/healthz` every few seconds. It counts toward gunicorn's `--max-requests`,
   which is why that is 1000 (a fresh worker about every 80 minutes), not 60 (every ~4.5 minutes).
@@ -347,3 +347,26 @@ accounts can't send invitations without it). Without it, bookings still save and
 
 **Ask Claude.** A chat panel on both Inspections pages (`/inspections/api/chat`, the hub's `ANTHROPIC_API_KEY`,
 model `INSPECTIONS_CHAT_MODEL`). Same tools as the connector plus the move-in tools. Changes need a "yes" first.
+
+## Rent Comps (/rent-comps/)
+RentCast and Rentometer side by side for one address: RentCast's rent estimate and range with up to 25 comps
+(status, days on market, distance), Rentometer's median and middle-half range, the gap between the two, and
+RentCast actives that have sat 60+ days (an asking-rent ceiling). A button pulls RentCast's ZIP market stats
+(rent by bedroom count, days on market, monthly history). Leave beds/baths/sq ft blank to use RentCast's
+public-record lookup; those values are passed on to Rentometer (baths become 1 or 1.5+, Single Family becomes
+house). Both sources are advertised asking rents, not signed leases.
+
+- **Keys (Render env vars only, never in a chat)**: `RENTCAST_API_KEY` (app.rentcast.io/app/api, needs an
+  active API plan) and `RENTOMETER_API_KEY` (rentometer.com/rentometer-api/settings, needs Pro with API access).
+  Either one can be missing; the other still works and the page says which isn't connected.
+- **Cost per new search**: 1 RentCast request + 1 Rentometer QuickView credit. "Also list Rentometer's comps"
+  adds 1 Rentometer Premium credit (the scarce kind). ZIP stats = 1 RentCast request. Answers are cached in
+  memory for 12 hours (`RENTCOMPS_CACHE_HOURS`), so repeat lookups are free; "Skip the cache" forces new calls.
+- **Claude connector**: `/rent-comps/mcp/<RENTCOMPS_MCP_TOKEN>` (MCP Streamable HTTP, same design as the
+  inspections connector; open without the team password because it checks its own token). Tools:
+  `compare_rent_sources` (start here), `rentcast_rent_estimate`, `rentcast_market_stats`, `rentometer_summary`,
+  `rentometer_comps` (Premium credit), `rent_comps_status` (free; shows which keys are set and Rentometer limits).
+  Add it in Claude: Settings > Connectors > Add custom connector, URL
+  `https://ds-tools.onrender.com/rent-comps/mcp/<token>`. Treat that URL like a password.
+- Code: `tools/rentcomps/sources.py` (API calls, cache), `mcp.py` (connector), `__init__.py` (routes).
+  Tests (no network): `python -m unittest tools.rentcomps.test_rentcomps`.
