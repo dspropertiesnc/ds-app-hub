@@ -7,8 +7,11 @@ services:
     # the service awake (no cold starts).
     plan: starter
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 6 --timeout 600 --max-requests 60 --max-requests-jitter 15
-    healthCheckPath: /
+    # --max-requests recycles the worker to give memory back. Render's health check alone sends ~12 requests a
+    # minute, so 60 meant a new worker every ~4.5 min (~300 a day), and each swap briefly runs old + new worker
+    # together, which is when the instance ran out of memory (Dec 3 and Dec 6, 2026). 1000 = about every 80 min.
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 6 --timeout 600 --max-requests 1000 --max-requests-jitter 100
+    healthCheckPath: /healthz   # tiny route, open even when APP_PASSWORD is set (/ would redirect to /login)
     autoDeploy: true
     # Persistent disk for saved renewal proposals (SQLite). Note: a service with a disk
     # restarts in place on deploy (a few seconds of downtime) instead of zero-downtime swaps.
@@ -22,7 +25,15 @@ services:
       - key: PUNCHLIST_MODEL
         value: claude-sonnet-4-6
       - key: APP_PASSWORD
-        sync: false          # optional: set a shared team password. Leave unset = open.
+        sync: false          # shared team password. SET THIS: unset = anyone with the URL can use every tool.
+      - key: SECRET_KEY
+        generateValue: true  # signs the login cookie; the same in every worker so people stay signed in
+      - key: MALLOC_ARENA_MAX
+        value: "2"           # caps glibc's per-thread memory pools; keeps a threaded Python app's memory from creeping up
+      - key: PYTHONUNBUFFERED
+        value: "1"           # print() lines reach the Render logs right away (and aren't repeated by forked workers)
+      - key: MEMLOG_MINUTES
+        value: "15"          # "[mem]" line in the logs every 15 min (tools/memlog.py); 0 turns it off
       - key: SMTP_HOST
         sync: false          # e.g. smtp.gmail.com (for the email buttons)
       - key: SMTP_PORT

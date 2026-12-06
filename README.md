@@ -7,7 +7,7 @@ organized by task. One URL, one login, consistent branding.
 - Home dashboard (`/`) — tool cards grouped by workflow (Maintenance, Marketing, ...).
 - Punchlist Generator (`/punchlist/`) — the first tool, fully working.
 - Make-Ready Inspection (`/makeready/`) — guided walkthrough that produces the punchlist.
-- Shared team login (optional).
+- Shared team login (`APP_PASSWORD`). Set it on Render: without it, anyone with the URL can use every tool.
 
 ## Add a new tool (e.g. Listing Description Generator)
 1. Create `tools/<yourtool>/__init__.py` that defines a Flask Blueprint `bp`
@@ -21,14 +21,26 @@ That's it — it shows up as a card and runs under its own path. No other plumbi
 ```bash
 pip install -r requirements.txt
 export ANTHROPIC_API_KEY=sk-ant-...        # enables checklist cleanup/grouping + reading checklist photos
-# export APP_PASSWORD=yourteampassword     # optional shared login; unset = open
+# export APP_PASSWORD=yourteampassword     # shared login; unset = open (fine locally, never on Render)
 python app.py                               # http://localhost:5000
 ```
 
 ## Deploy on Render
 - New + -> Blueprint -> pick this repo (reads render.yaml -> free Python service).
-- Set secrets: `ANTHROPIC_API_KEY` (required), `APP_PASSWORD` (optional team password).
+- Set secrets: `ANTHROPIC_API_KEY` (required), `APP_PASSWORD` (team password; required in production).
 - One service, one URL for all tools. Point a custom domain (e.g. tools.dspropertiesnc.com) at it in Render -> Settings -> Custom Domains.
+
+## Login, health check and memory
+- **Login**: with `APP_PASSWORD` set, every page asks for the team password once; people stay signed in for
+  30 days on that device. Changing the password signs everyone out. Open without the password: `/healthz`,
+  `/static`, the tenants' appointment links (`/inspections/visit/<token>`) and the Claude connector
+  (`/inspections/mcp/<token>`), which check their own tokens. The login cookie is signed with `SECRET_KEY`
+  (Render generates it); if that's unset, a key derived from `APP_PASSWORD` is used.
+- **Health check**: Render calls `/healthz` every few seconds. It counts toward gunicorn's `--max-requests`,
+  which is why that is 1000 (a fresh worker about every 80 minutes), not 60 (every ~4.5 minutes).
+- **Memory**: the Starter plan has 512 MB. `tools/memlog.py` prints a `[mem]` line every `MEMLOG_MINUTES`
+  (15) with the container total (anon vs cached files) and each process's memory; search the Render logs for
+  `[mem]` to see what grows. `MALLOC_ARENA_MAX=2` keeps glibc from holding extra memory per thread.
 
 ## Notes
 - Tools output Word (.docx); open and Save As PDF if a PDF is needed.
