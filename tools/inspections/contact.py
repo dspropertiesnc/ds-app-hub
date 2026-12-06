@@ -38,8 +38,12 @@ def e164(phone):
 
 
 def _quo_post(payload):
+    # Quo's API sits behind Cloudflare, which rejects Python's default "Python-urllib" user agent
+    # (403, error code 1010), so send our own.
     req = urllib.request.Request(QUO_BASE + "/messages", data=json.dumps(payload).encode(), method="POST",
-                                 headers={"Authorization": QUO_KEY, "Content-Type": "application/json"})
+                                 headers={"Authorization": QUO_KEY, "Content-Type": "application/json",
+                                          "Accept": "application/json",
+                                          "User-Agent": "ds-tools/1.0 (+https://ds-tools.onrender.com)"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.loads(r.read().decode() or "{}")
