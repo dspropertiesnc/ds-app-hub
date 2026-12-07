@@ -357,7 +357,10 @@ public-record lookup; those values are passed on to Rentometer (baths become 1 o
 house). Both sources are advertised asking rents, not signed leases. A "Value estimate" button pulls RentCast's
 AVM value (current market value / ARV) with its range, $/sq ft and up to 25 sale comps (1 RentCast request). It's
 for internal deal analysis (flips, cash offers, acquisitions); client-facing pricing gives a suggested range from
-comps and condition, never an estimate of value. Multi-Family values are for the whole building.
+comps and condition, never an estimate of value. Multi-Family values are for the whole building. After a search,
+"Download PDF" builds a D&S-branded report of everything on the page (rent comps, plus the value estimate and ZIP
+stats if run) from the results already loaded, so it spends no credits. "Owner-facing" drops data source names, the
+last sale and the value estimate, and titles it "Rental Market Analysis".
 
 - **Keys (Render env vars only, never in a chat)**: `RENTCAST_API_KEY` (app.rentcast.io/app/api, needs an
   active API plan) and `RENTOMETER_API_KEY` (rentometer.com/rentometer-api/settings, needs Pro with API access).
@@ -372,5 +375,6 @@ comps and condition, never an estimate of value. Multi-Family values are for the
   `rentometer_comps` (Premium credit), `rent_comps_status` (free; shows which keys are set and Rentometer limits).
   Add it in Claude: Settings > Connectors > Add custom connector, URL
   `https://ds-tools.onrender.com/rent-comps/mcp/<token>`. Treat that URL like a password.
-- Code: `tools/rentcomps/sources.py` (API calls, cache), `mcp.py` (connector), `__init__.py` (routes).
+- Code: `tools/rentcomps/sources.py` (API calls, cache), `mcp.py` (connector), `report.py` (PDF report),
+  `__init__.py` (routes).
   Tests (no network): `python -m unittest tools.rentcomps.test_rentcomps`.
