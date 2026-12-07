@@ -65,11 +65,21 @@
 <div id="value"></div>
 <div id="market"></div>
 
+<div class="card" id="reportCard" style="display:none">
+  <div class="lbl">Download report</div>
+  <p class="muted" style="margin:4px 0 8px">PDF of everything above: rent comps, plus the value estimate and ZIP stats if you ran them. Uses no new credits.</p>
+  <label class="chk" style="margin-top:0"><input type="checkbox" id="ownerRpt"> Owner-facing (no data source names, no value estimate)</label>
+  <div class="row" style="margin-top:8px"><label>Prepared for (optional)<input type="text" id="prepFor" placeholder="Owner name"></label></div>
+  <div class="acts"><button class="btn" id="dl">Download PDF</button><span class="muted" id="dlmsg"></span></div>
+</div>
+
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const money = n => (n == null || n === '') ? '—' : '$' + Math.round(n).toLocaleString();
 let lastZip = '';
+const R = {address: '', compare: null, value: null, market: null};   // results the report is built from
+function showReport() { $('reportCard').style.display = (R.compare || R.value) ? '' : 'none'; }
 
 async function post(url, body) {
   const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
@@ -123,8 +133,10 @@ $('go').onclick = async () => {
     include_rentometer_comps: $('rmcomps').checked, fresh: $('fresh').checked};
   if (!body.address) { $('msg').textContent = 'Enter the full address first.'; return; }
   $('go').disabled = true; $('msg').textContent = 'Pulling comps…'; $('out').innerHTML = ''; $('value').innerHTML = ''; $('market').innerHTML = '';
+  Object.assign(R, {address: body.address, compare: null, value: null, market: null}); showReport();
   try {
     const d = await post('/rent-comps/api/compare', body);
+    R.compare = d; showReport();
     const S = d.sources || {}, E = d.errors || {}, sm = d.summary || {};
     let gap = '';
     if (sm.gap != null) gap = `<div class="card"><b>The 2 sources are ${money(sm.gap)} apart (${sm.gap_pct}%).</b> <span class="muted">${sm.gap_pct > 10 ? 'That is a wide gap: lean on the comps table and the property\'s condition.' : 'They roughly agree.'}</span></div>`;
@@ -145,6 +157,10 @@ $('val').onclick = async () => {
   $('val').disabled = true; $('msg').textContent = 'Pulling value estimate…';
   try {
     const v = await post('/rent-comps/api/value', body);
+    if (R.address && R.address !== body.address) {   // new address: don't mix two properties in one report
+      Object.assign(R, {compare: null, market: null}); $('out').innerHTML = ''; $('market').innerHTML = '';
+    }
+    R.address = body.address; R.value = v; showReport();
     const s = v.subject || {}, st = v.comp_stats || {};
     const stale = new Set((st.stale_actives || []).map(x => x.address));
     const rows = (v.comparables || []).map(c => {
@@ -169,6 +185,7 @@ $('mkt').onclick = async () => {
   $('mkt').disabled = true; $('msg').textContent = 'Loading ZIP ' + lastZip + '…';
   try {
     const m = await post('/rent-comps/api/market', {zip_code: lastZip, fresh: $('fresh').checked});
+    R.market = m;
     const beds = (m.by_bedrooms || []).map(b => `<tr><td>${esc(b.bedrooms)} bd</td><td>${money(b.medianRent)}</td><td>${money(b.averageRent)}</td><td>${money(b.minRent)} to ${money(b.maxRent)}</td><td>${esc(b.averageDaysOnMarket)}</td><td>${esc(b.totalListings)}</td></tr>`).join('');
     const hist = (m.history || []).map(h => `<tr><td>${esc(h.month)}</td><td>${money(h.median_rent)}</td><td>${money(h.average_rent)}</td><td>${esc(h.listings)}</td></tr>`).join('');
     $('market').innerHTML = `<div class="card"><div class="lbl">ZIP ${esc(m.zip)} rental market (RentCast, updated ${esc(m.updated)})</div>
@@ -178,6 +195,21 @@ $('mkt').onclick = async () => {
     $('msg').textContent = '';
   } catch (e) { $('msg').textContent = e.message; }
   $('mkt').disabled = false;
+};
+$('dl').onclick = async () => {
+  $('dl').disabled = true; $('dlmsg').textContent = 'Building PDF…';
+  try {
+    const r = await fetch('/rent-comps/api/report', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(Object.assign({}, R, {owner_facing: $('ownerRpt').checked, prepared_for: $('prepFor').value.trim()}))});
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || ('Error ' + r.status)); }
+    const blob = await r.blob();
+    const cd = r.headers.get('Content-Disposition') || '';
+    const name = decodeURIComponent((cd.match(/filename\*=UTF-8''([^;]+)/) || cd.match(/filename="?([^";]+)"?/) || [])[1] || 'Rent Comps.pdf');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    $('dlmsg').textContent = '';
+  } catch (e) { $('dlmsg').textContent = e.message; }
+  $('dl').disabled = false;
 };
 $('addr').addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
 </script>
