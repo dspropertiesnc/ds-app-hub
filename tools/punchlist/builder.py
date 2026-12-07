@@ -37,11 +37,11 @@ def _title(doc,t,s,logo_path=None):
         r2=p2.add_run(s); r2.font.size=Pt(10.5); r2.font.color.rgb=SUB_GRAY; r2.italic=True
 
 def _h1(doc,t):
-    p=doc.add_paragraph(); _sp(p,14,6); _shade(p,ACCENT)
+    p=doc.add_paragraph(); _sp(p,14,6); _shade(p,ACCENT); p.paragraph_format.keep_with_next=True
     r=p.add_run("  "+t.upper()); r.bold=True; r.font.size=Pt(13); r.font.color.rgb=RGBColor(0xff,0xff,0xff)
 
 def _h2(doc,t):
-    p=doc.add_paragraph(); _sp(p,10,3); _shade(p,SUBBAR)
+    p=doc.add_paragraph(); _sp(p,10,3); _shade(p,SUBBAR); p.paragraph_format.keep_with_next=True
     r=p.add_run("  "+t); r.bold=True; r.font.size=Pt(11); r.font.color.rgb=RGBColor.from_string(H2TEXT)
 
 
@@ -54,7 +54,13 @@ def _access(doc, text):
 
 PRIORITY_RED=RGBColor(0xb3,0x26,0x1e)
 
-def _item(doc,task,note=None,done=False,priority=False):
+TC_DARK=RGBColor(0x5a,0x3d,0x12)
+
+def _instructions(doc, text):
+    p=doc.add_paragraph(); _sp(p,8,4); _shade(p,SUBBAR); p.paragraph_format.left_indent=Inches(0.05)
+    r=p.add_run(" "+text); r.font.size=Pt(9.5); r.font.color.rgb=RGBColor.from_string(H2TEXT)
+
+def _item(doc,task,note=None,done=False,priority=False,tc=False):
     p=doc.add_paragraph(); _sp(p,3,1); p.paragraph_format.left_indent=Inches(0.1)
     box=p.add_run("☑ " if done else "☐ "); box.font.name="Segoe UI Symbol"; box.font.size=Pt(12)
     rf=box._element.rPr.rFonts; rf.set(qn('w:ascii'),"Segoe UI Symbol"); rf.set(qn('w:hAnsi'),"Segoe UI Symbol")
@@ -65,8 +71,12 @@ def _item(doc,task,note=None,done=False,priority=False):
         if lvl == 2: tag.font.color.rgb=PRIORITY_RED
     t=p.add_run(task); t.font.size=Pt(10.5)
     if lvl == 2: t.font.color.rgb=PRIORITY_RED
+    if tc:
+        # tenant damage: priced separately for deposit deductions
+        g=p.add_run("  TENANT CHARGE"); g.bold=True; g.font.size=Pt(8.5); g.font.color.rgb=TC_DARK
     if done:
-        d=p.add_run("   — completed"); d.italic=True; d.font.size=Pt(9.5); d.font.color.rgb=SUB_GRAY
+        lab = ("   — done " + done) if isinstance(done, str) else "   — completed"
+        d=p.add_run(lab); d.italic=True; d.font.size=Pt(9.5); d.font.color.rgb=SUB_GRAY
     if note:
         np=doc.add_paragraph(); _sp(np,0,3); np.paragraph_format.left_indent=Inches(0.42)
         nr=np.add_run("Note: "+note); nr.italic=True; nr.font.size=Pt(9.5); nr.font.color.rgb=NOTE_GRAY
@@ -88,8 +98,9 @@ def _photos(doc,paths,cols=2,width=3.15):
         try: cp.add_run().add_picture(path,width=Inches(width))
         except Exception as e: print("skip img",path,e)
         if cap:
-            kp=cell.add_paragraph(); kp.alignment=WD_ALIGN_PARAGRAPH.CENTER; _sp(kp,1,6)
-            kr=kp.add_run(cap); kr.font.size=Pt(8.5); kr.italic=True; kr.font.color.rgb=SUB_GRAY
+            for j,line in enumerate(str(cap).split("\n")):
+                kp=cell.add_paragraph(); kp.alignment=WD_ALIGN_PARAGRAPH.CENTER; _sp(kp,1 if j==0 else 0,6 if j==len(str(cap).split("\n"))-1 else 0)
+                kr=kp.add_run(line); kr.font.size=Pt(8.5); kr.italic=True; kr.font.color.rgb=SUB_GRAY
 
 def build(spec,out_path,photo_dir="",logo_path=None):
     """spec: {title, subtitle, sections:[{name, subsections:[{name, items:[{task,note,done}]}], photos:[filenames]}]}"""
@@ -99,13 +110,15 @@ def build(spec,out_path,photo_dir="",logo_path=None):
     _title(doc,spec["title"],spec.get("subtitle",""),logo_path)
     if spec.get("access"):
         _access(doc, spec["access"])
+    if spec.get("instructions"):
+        _instructions(doc, spec["instructions"])
 
     for sec in spec["sections"]:
         _h1(doc,sec["name"])
         for sub in sec.get("subsections",[]):
             _h2(doc,sub["name"])
             for it in sub.get("items",[]):
-                _item(doc,it["task"],it.get("note"),it.get("done",False),it.get("priority",False))
+                _item(doc,it["task"],it.get("note"),it.get("done",False),it.get("priority",False),it.get("tc",False))
         photos=[]
         for p in sec.get("photos",[]):
             path,cap=(p if isinstance(p,(tuple,list)) else (p,None))

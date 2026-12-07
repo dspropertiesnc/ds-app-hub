@@ -6,7 +6,7 @@ organized by task. One URL, one login, consistent branding.
 ## What's here
 - Home dashboard (`/`) — tool cards grouped by workflow (Maintenance, Marketing, ...).
 - Punchlist Generator (`/punchlist/`) — the first tool, fully working.
-- Make-Ready Inspection (`/makeready/`) — guided walkthrough that produces the punchlist.
+- Make-Ready Inspection (`/makeready/`) — D&S Turn Standard walkthrough that produces a Scope of Work, saved in the cloud with follow-up check-offs.
 - Shared team login (`APP_PASSWORD`). Set it on Render: without it, anyone with the URL can use every tool.
 
 ## Add a new tool (e.g. Listing Description Generator)
@@ -80,24 +80,29 @@ one-click buttons for admin@, support@, info@, plus a custom address. Entries ar
 you type; a Clear-all button (with confirmation) resets the sheet.
 
 ## Make-Ready Inspection (/makeready/)
-A guided walkthrough for a less-experienced staff member, built from the hard-copy
-Turn/Make-Ready Checklist. Flow: setup (address, inspector, access info, property profile)
-→ one area per screen, each item marked **OK / Needs attention / N/A** with a plain-English
-hint → note + photos on anything flagged → review screen → punchlist.
+The D&S Turn Standard as a guided walkthrough, so anyone who walks a unit produces the same
+Scope of Work. Flow: home (saved inspections) → setup (address, inspector, access, what the
+property has) → one area per screen, each item **OK / Needs attention / N/A** → finish gate
+→ **Mark complete** (server timestamp, locks the original walk) → Scope of Work, Follow-up,
+Add item.
 
-- `checklist.py` — the master schema. 24 base areas, ~135 base items, every item carries a
-  `hint`. Sections and individual items can be gated on a profile key (`when` / 3rd tuple
-  element); `repeat` expands Bedroom 1..N and Bathroom 1..N. Item keys are stable strings so
-  a walkthrough saved on someone's phone survives a deploy. **Edit this file to add, remove
-  or reword checklist items** — the UI and the document both follow it.
-- `structuring.py` — turns flags into repair instructions ("Toilet working & flappers good"
-  + "runs constantly" → "Replace the toilet flapper and fill valve"). Without
-  `ANTHROPIC_API_KEY` it falls back to listing items exactly as flagged, grouped by room —
-  still a usable document.
-- Output uses the shared punchlist builder, so the document is identical in style to
-  `/punchlist/`. Photos attach per flagged item but print in the **end-of-section grid**
-  (Interior photos after Interior, Exterior after Exterior) with a small caption naming the
-  room and item they came from.
+- `checklist.py` — **the standard. Edit this file to change it.** Every item has a `hint`
+  (how to check it), a `fix` (the exact scope line printed when flagged) and a `trade`.
+  Detectors are generated per level/bedroom/garage and remotes per garage door from the setup
+  answers. `STANDARD` holds the lines that go on every scope (rekey, deep clean, filters,
+  detector/GFCI testing, paint rule...). Item keys are `section:label-slug`, so reordering or
+  adding items never scrambles a saved inspection.
+- A flag needs a note, a quantity and a photo; it can be tagged `*` strongly recommended,
+  `**` required (red) and **TENANT CHARGE** (priced separately for deposit deductions). Every
+  room needs a wide photo. Photos carry the time they were taken (EXIF, else the phone's file
+  time, else upload time).
+- Inspections live on the persistent disk (`/var/data/makeready/<job>/state.json` + photos),
+  never auto-deleted. Anyone can open one from the list. After completion: items found later
+  go in **Added after original scope** (server-stamped, separate bid); the Follow-up tab checks
+  lines off one at a time (`/api/check`, stamped with who/when) so two people can work the list
+  at once, and done lines print ☑ on a regenerated scope.
+- `sow.py` — builds the Scope of Work deterministically (no AI), by room (D&S format) or by
+  trade, using the shared punchlist builder. Tests: `python -m tools.makeready.test_makeready`.
 - Same email buttons as the punchlist tool (info@, admin@, john@, alina@, plus a custom
   address), sent from `PUNCHLIST_FROM`.
 - Progress autosaves to the phone after every tap and photos upload one at a time, so the

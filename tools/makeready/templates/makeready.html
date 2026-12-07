@@ -97,48 +97,99 @@
   .resume .row{display:flex;gap:8px;margin-top:10px}
   .resume .row button{flex:1;border-radius:9px;padding:11px;font-size:13.5px;font-weight:600;cursor:pointer;border:1.5px solid var(--accent);background:var(--accent);color:#fff}
   .resume .row button.alt{background:#fff;color:var(--accent-dark)}
+  .allok{display:none}
+  .savebadge{font-size:11.5px;color:var(--gray);margin-left:auto}
+  .savebadge.err{color:var(--flag);font-weight:600}
+  .me{font-size:12px;color:var(--gray);margin:0 0 6px}
+  .me a{color:var(--accent-dark);font-weight:600;cursor:pointer}
+  .list{margin-top:10px}
+  .lrow{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:8px;cursor:pointer;display:flex;gap:10px;align-items:center}
+  .lrow b{display:block;font-size:14.5px}
+  .lrow .meta{font-size:12px;color:var(--gray);margin-top:2px}
+  .pill{font-size:11px;font-weight:700;border-radius:99px;padding:3px 9px;white-space:nowrap}
+  .pill.prog{background:#fbf3e2;color:#7a5b1a}
+  .pill.done{background:#e5f0e8;color:var(--ok)}
+  .fix{font-size:12px;background:#faf7f1;border-left:3px solid var(--accent);padding:7px 9px;margin-top:8px;color:#4a3a1c;border-radius:0 6px 6px 0}
+  .fix b{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--accent-dark);display:block;margin-bottom:2px}
+  .tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .tag{border:1.5px solid var(--line);background:#fff;border-radius:99px;padding:7px 11px;font-size:12.5px;font-weight:600;cursor:pointer;color:#555}
+  .tag.on.p1{background:#1a1a1a;border-color:#1a1a1a;color:#fff}
+  .tag.on.p2{background:#b3261e;border-color:#b3261e;color:#fff}
+  .tag.on.tc{background:#5a3d12;border-color:#5a3d12;color:#fff}
+  .qrow{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:13px;font-weight:600}
+  .req{color:var(--flag);font-size:11.5px;font-weight:600;margin-top:6px}
+  .ovw{background:#fff;border:1.5px dashed var(--accent);border-radius:12px;padding:12px;margin-top:10px}
+  .ovw.ok{border-style:solid;border-color:var(--ok)}
+  .ovw .ilabel{font-size:14px}
+  .ts{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.55);color:#fff;font-size:9px;text-align:center;padding:1px 0}
+  .cust{background:#fff;border:1px solid var(--flag);border-radius:12px;padding:12px;margin-top:10px}
+  .addbtn{width:100%;margin-top:12px;background:#fff;border:1.5px dashed var(--accent);color:var(--accent-dark);border-radius:11px;padding:12px;font-weight:700;font-size:14px;cursor:pointer}
+  select.sel,input.num{padding:10px;border:1px solid var(--line);border-radius:9px;font-size:15px;background:#fff}
+  input.num{width:70px}
+  .miss{background:#fff;border:1px solid #e6cfa0;border-radius:12px;padding:12px;margin-top:12px}
+  .miss .mrow{display:flex;gap:8px;align-items:baseline;padding:6px 0;border-top:1px solid #f3ead8;font-size:13px}
+  .miss .mrow:first-of-type{border-top:0}
+  .miss .mrow span{flex:1}
+  .miss .mrow button{border:1px solid var(--accent);background:#fff;color:var(--accent-dark);border-radius:8px;padding:5px 10px;font-size:12px;cursor:pointer;font-weight:600}
+  .stamp{background:#e5f0e8;border:1px solid #bcd8c4;color:#2f5f3e;border-radius:10px;padding:10px 12px;font-size:13px;margin-top:10px}
+  .tabs{display:flex;gap:6px;margin-top:14px}
+  .tabs button{flex:1;border:1.5px solid var(--accent);background:#fff;color:var(--accent-dark);border-radius:10px;padding:10px 4px;font-weight:700;font-size:13px;cursor:pointer}
+  .tabs button.on{background:var(--accent);color:#fff}
+  .fu{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:6px;display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+  .fu.done{opacity:.6}
+  .fu.done .ft{text-decoration:line-through}
+  .fu .cb{font-size:20px;line-height:1;margin-top:1px;color:var(--accent-dark)}
+  .fu .ft{font-size:13.5px;line-height:1.4}
+  .fu .fm{font-size:11.5px;color:var(--gray);margin-top:3px}
+  .fu .p2{color:#b3261e}
+  .tcb{font-size:10px;font-weight:800;color:#5a3d12;border:1px solid #5a3d12;border-radius:4px;padding:0 4px;margin-left:4px;white-space:nowrap}
+  .fgroup{font-size:12px;font-weight:700;color:var(--accent-dark);margin-top:14px;text-transform:uppercase;letter-spacing:.04em}
+  .addcard{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:12px}
 </style>
 </head>
 <body>
 <div class="topbar">
   <a href="/"><img src="/static/logo.png" alt="Doss &amp; Spaulding"></a>
   <span class="sp"></span>
+  <span class="savebadge" id="savebadge"></span>
   <a href="/">&larr; All tools</a>
 </div>
 <header class="h">
   <h1>Make-Ready Inspection</h1>
-  <p>Doss &amp; Spaulding Properties</p>
+  <p>Doss &amp; Spaulding Turn Standard</p>
 </header>
 <main>
 
-<!-- ============ SETUP ============ -->
-<section id="v-setup">
-  <div id="resumebox" class="resume hide">
-    <b>You have an inspection in progress</b>
-    <div class="hint" id="resumewhat"></div>
-    <div class="row">
-      <button id="resumeyes">Pick up where I left off</button>
-      <button class="alt" id="resumeno">Start a new one</button>
-    </div>
-  </div>
+<!-- ============ HOME ============ -->
+<section id="v-home">
+  <label class="f">Your name <span class="hint">Stamped on check-offs and added items</span></label>
+  <input id="me" type="text" maxlength="60" placeholder="e.g. Katie">
+  <button class="btn" id="newbtn">Start a new inspection</button>
+  <h3 style="font-size:15px;margin:26px 0 0">Saved inspections</h3>
+  <p class="hint" style="margin:2px 0 0">Saved in the cloud. Anyone can open one to keep walking, follow up, or add items.</p>
+  <div id="list" class="list"><div class="hint" style="margin-top:10px">Loading…</div></div>
+</section>
 
+<!-- ============ SETUP ============ -->
+<section id="v-setup" class="hide">
   <label class="f">Property address <span class="hint">max 75 characters</span></label>
   <input id="address" type="text" maxlength="75" placeholder="e.g. 4109 Beckford Dr">
 
-  <label class="f">Your name <span class="hint">Who is doing the walkthrough</span></label>
-  <input id="inspector" type="text" maxlength="60" placeholder="e.g. Alina">
+  <label class="f">Inspected by</label>
+  <input id="inspector" type="text" maxlength="60" placeholder="e.g. Katie">
 
-  <label class="f">Access information <span class="hint">Optional &middot; max 100 characters. Printed at the top of the punchlist so a contractor can get in to estimate.</span></label>
+  <label class="f">Access information <span class="hint">Optional &middot; printed at the top of the Scope of Work so a contractor can get in</span></label>
   <textarea id="access" maxlength="100" style="min-height:64px" placeholder="e.g. Lockbox front door code 4821. Gate #1234."></textarea>
 
   <div class="card">
     <h3>What does this property have?</h3>
-    <p class="sh">This only controls which items you get asked about. Skip anything the property doesn't have and it won't show up in the walkthrough.</p>
+    <p class="sh">These answers decide what you're asked to check, including a smoke and CO detector on every level, a detector in every bedroom, and remotes for every garage door. Get them right.</p>
     <div id="profilerows"></div>
   </div>
 
   <button class="btn" id="startbtn">Start the walkthrough</button>
-  <div class="tip"><b>Before you start:</b> turn the oven on to 350&deg; and start the dishwasher now, then check them when you get there in the list. Set the thermostat to heat, and switch it to cool about ten minutes later.</div>
+  <button class="btn ghost" id="setupback">Back</button>
+  <div class="tip"><b>Before you start:</b> turn the oven on to 350&deg;, start the dishwasher, and set the thermostat to cool so it's had 10+ minutes when you reach those items. Bring a thermometer, an outlet tester and a key blank for the SmartKey rekey.</div>
 </section>
 
 <!-- ============ WALKTHROUGH ============ -->
@@ -147,323 +198,523 @@
     <div class="pbar"><div class="pfill" id="pfill"></div></div>
     <div class="pmeta"><b id="secname"></b><span id="pcount"></span></div>
   </div>
-  <button class="allok" id="allok">Everything in this area is OK &mdash; mark them all</button>
+  <div id="ovw"></div>
   <div id="items"></div>
-  <label class="f">Anything else in this area? <span class="hint">Optional &mdash; anything not on the list above</span></label>
-  <textarea id="other" style="min-height:64px" placeholder="e.g. ceiling fan wobbles badly on high"></textarea>
+  <div id="customs"></div>
+  <button class="addbtn" id="addcustom">+ Add something not on the list (this area)</button>
   <div class="nav">
     <button class="back" id="prevbtn">Back</button>
     <button class="next" id="nextbtn">Next</button>
   </div>
   <select class="jump" id="jump"></select>
+  <button class="btn ghost" id="tofinish" style="margin-top:12px">Finish &rarr; check what's left</button>
 </section>
 
-<!-- ============ REVIEW ============ -->
-<section id="v-review" class="hide">
-  <h2 style="font-size:18px;margin:6px 0 2px">Review what you flagged</h2>
-  <p class="hint" style="margin:0">Everything below goes on the punchlist. Fix the wording, add a photo you forgot, or remove anything that turned out to be fine.</p>
-  <div id="reviewbody"></div>
-  <label class="f">Anything else for the punchlist? <span class="hint">Optional &mdash; general notes for whoever does the work</span></label>
-  <textarea id="extranotes" style="min-height:70px" placeholder="e.g. owner wants the whole unit repainted regardless"></textarea>
-  <button class="btn" id="genbtn">Generate punchlist</button>
-  <button class="btn ghost" id="backtowalk">Back to the checklist</button>
-  <div id="result" class="card hide"></div>
-  <div class="cleararea">
-    <button class="clearbtn" id="clearbtn">Clear this inspection &amp; start over</button>
+<!-- ============ FINISH ============ -->
+<section id="v-finish" class="hide">
+  <h2 style="font-size:18px;margin:6px 0 2px">Finish the inspection</h2>
+  <div id="missbox"></div>
+  <label class="f">Notes for the Scope of Work <span class="hint">Optional</span></label>
+  <textarea id="extranotes" style="min-height:70px" placeholder="e.g. owner approved full interior repaint"></textarea>
+  <button class="btn" id="completebtn">Mark inspection complete</button>
+  <button class="btn ghost" id="backtowalk">Back to the walkthrough</button>
+</section>
+
+<!-- ============ COMPLETE ============ -->
+<section id="v-done" class="hide">
+  <h2 style="font-size:18px;margin:6px 0 0" id="doneaddr"></h2>
+  <div class="stamp" id="donestamp"></div>
+  <div class="tabs">
+    <button data-tab="sow" class="on">Scope of Work</button>
+    <button data-tab="fu">Follow-up</button>
+    <button data-tab="add">Add item</button>
   </div>
+
+  <div id="t-sow">
+    <p class="hint" style="margin-top:12px">By room is the standard D&amp;S format. By trade splits it so each contractor gets only their section to bid.</p>
+    <div class="nav" style="margin-top:8px">
+      <button class="next" id="genroom">By room</button>
+      <button class="next" id="gentrade">By trade</button>
+    </div>
+    <div id="sowres"></div>
+  </div>
+
+  <div id="t-fu" class="hide">
+    <div style="display:flex;gap:8px;align-items:center;margin-top:12px">
+      <span class="hint" id="fucount" style="flex:1"></span>
+      <label class="hint"><input type="checkbox" id="furemain"> Remaining only</label>
+    </div>
+    <div id="fulist"></div>
+  </div>
+
+  <div id="t-add" class="hide">
+    <div class="addcard">
+      <p class="hint" style="margin:0 0 8px">Found something after the original walk? Add it here. It prints under <b>Added after original scope</b> with today's date so the contractor bids it separately.</p>
+      <label class="f" style="margin-top:4px">Where</label>
+      <select class="sel" id="a-room" style="width:100%"></select>
+      <label class="f">What needs to be done</label>
+      <textarea id="a-task" style="min-height:60px" placeholder="e.g. Replace garbage disposal (seized)"></textarea>
+      <label class="f">Trade</label>
+      <select class="sel" id="a-trade" style="width:100%"></select>
+      <div id="a-extra"></div>
+      <button class="btn" id="a-save">Add to scope</button>
+    </div>
+    <div id="addedlist"></div>
+  </div>
+
+  <div class="cleararea">
+    <button class="clearbtn" id="reopenbtn">Reopen the walkthrough (removes the completed stamp)</button>
+  </div>
+  <button class="btn ghost" id="donehome">All inspections</button>
 </section>
 
 </main>
 
 <script>
-const LS='mr_state_v1';
+const LS='mr_state_v2', LSME='mr_me';
 const PROFILE={{ profile|tojson }};
+const TRADES={{ trades|tojson }};
 
-function newJob(){ let u=(crypto.randomUUID?crypto.randomUUID():'').replace(/[^0-9a-f]/g,''); while(u.length<32)u+=Math.floor(Math.random()*16).toString(16); return u.slice(0,32); }
-function blank(){ const pr={}; PROFILE.forEach(p=>pr[p.key]=p.default);
-  return {job:newJob(), address:'', inspector:'', access:'', profile:pr, sections:null, marks:{}, others:{}, idx:0, extra:'', started:false}; }
-
-let state=blank(), pending=0, lastJob=null;
-function load(){ try{ return JSON.parse(localStorage.getItem(LS)); }catch(e){ return null; } }
-function save(){ try{ localStorage.setItem(LS, JSON.stringify(state)); }catch(e){} }
 function $(id){ return document.getElementById(id); }
-function show(v){ ['setup','walk','review'].forEach(n=>$('v-'+n).classList.toggle('hide', n!==v)); window.scrollTo(0,0); }
-function esc(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function newId(n){ let u=(crypto.randomUUID?crypto.randomUUID():'').replace(/[^0-9a-f]/g,''); while(u.length<n)u+=Math.floor(Math.random()*16).toString(16); return u.slice(0,n); }
+function blank(){ const pr={}; PROFILE.forEach(p=>pr[p.key]=p.default);
+  return {v:2, job:newId(32), address:'', inspector:'', access:'', profile:pr, sections:null, marks:{}, overview:{},
+          custom:{}, addenda:[], idx:0, extra:'', started:false, createdAt:null, completedAt:null}; }
+
+let state=blank(), pm={}, pending=0, view='home', dirty=false, saveTimer=null, syncing=false;
+function me(){ return ($('me').value||'').trim(); }
+try{ $('me').value=localStorage.getItem(LSME)||''; }catch(e){}
+$('me').addEventListener('input',()=>{ try{ localStorage.setItem(LSME,$('me').value); }catch(e){} });
+
+/* ---------- save: phone first (survives the camera reload), then the cloud ---------- */
+function save(){
+  dirty=true;
+  try{ localStorage.setItem(LS, JSON.stringify(Object.assign({},state,{_view:view,_dirty:true}))); }catch(e){}
+  if(!state.started) return;
+  badge('Saving…');
+  clearTimeout(saveTimer); saveTimer=setTimeout(syncNow, 900);
+}
+function badge(t,err){ const b=$('savebadge'); b.textContent=t||''; b.classList.toggle('err',!!err); }
+async function syncNow(){
+  if(!state.started || syncing) return;
+  syncing=true; clearTimeout(saveTimer);
+  try{
+    const r=await fetch('api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state})});
+    const j=await r.json(); if(!r.ok) throw new Error(j.error||'save failed');
+    state.createdAt=j.createdAt; state.completedAt=j.completedAt;
+    if(j.addenda) state.addenda=j.addenda;
+    dirty=false; badge('Saved ✓');
+    try{ localStorage.setItem(LS, JSON.stringify(Object.assign({},state,{_view:view,_dirty:false}))); }catch(e){}
+  }catch(e){ badge('Not saved: no connection. Retrying…',true); clearTimeout(saveTimer); saveTimer=setTimeout(syncNow,5000); }
+  syncing=false;
+}
+
+function show(v){ view=v; ['home','setup','walk','finish','done'].forEach(n=>$('v-'+n).classList.toggle('hide', n!==v)); window.scrollTo(0,0);
+  try{ const s=JSON.parse(localStorage.getItem(LS)||'null'); if(s){ s._view=v; localStorage.setItem(LS,JSON.stringify(s)); } }catch(e){} }
+
+/* ---------- home ---------- */
+async function loadList(){
+  const box=$('list');
+  try{
+    const j=await (await fetch('api/list')).json();
+    box.innerHTML='';
+    if(!j.inspections.length){ box.innerHTML='<div class="hint" style="margin-top:10px">No saved inspections yet.</div>'; return; }
+    j.inspections.forEach(x=>{
+      const d=document.createElement('div'); d.className='lrow';
+      const st=x.completedAt?'<span class="pill done">Complete</span>':'<span class="pill prog">'+x.done+' / '+x.total+'</span>';
+      d.innerHTML='<div style="flex:1"><b>'+esc(x.address)+'</b><div class="meta">'+esc(x.inspector||'')+(x.created?' · started '+esc(x.created):'')+
+        (x.completedAt?' · completed '+esc(x.completed):'')+' · '+x.flags+' flagged'+(x.added?' · '+x.added+' added':'')+'</div></div>'+st;
+      d.onclick=()=>openJob(x.job);
+      box.appendChild(d);
+    });
+  }catch(e){ box.innerHTML='<div class="warn">Could not load saved inspections. Check your connection.</div>'; }
+}
+async function openJob(job){
+  try{
+    const r=await fetch('api/load/'+job); const j=await r.json(); if(!r.ok) throw new Error(j.error);
+    state=Object.assign(blank(), j.state); pm=j.photoMeta||{};
+    ['marks','overview','custom'].forEach(k=>{ state[k]=state[k]||{}; }); state.addenda=state.addenda||[];
+    try{ localStorage.setItem(LS, JSON.stringify(Object.assign({},state,{_view:view,_dirty:false}))); }catch(e){}
+    if(state.completedAt) openDone(); else if(state.sections&&state.sections.length){ show('walk'); renderWalk(); } else { fillSetup(); show('setup'); }
+  }catch(e){ alert('Could not open that inspection: '+e.message); }
+}
+$('newbtn').onclick=()=>{ state=blank(); state.inspector=me(); pm={}; fillSetup(); show('setup'); };
+$('setupback').onclick=()=>{ show('home'); loadList(); };
 
 /* ---------- setup ---------- */
+function fillSetup(){ $('address').value=state.address||''; $('inspector').value=state.inspector||''; $('access').value=state.access||''; renderProfile(); }
 function renderProfile(){
   const box=$('profilerows'); box.innerHTML='';
   PROFILE.forEach(p=>{
+    if(p.dep && !state.profile[p.dep]) return;
     const row=document.createElement('div'); row.className='prow';
     const lab=document.createElement('span'); lab.textContent=p.label; row.appendChild(lab);
     if(p.type==='count'){
       const w=document.createElement('div'); w.className='cnt';
-      const m=document.createElement('button'); m.textContent='−';
+      const m=document.createElement('button'); m.textContent='−'; m.type='button';
       const b=document.createElement('b'); b.textContent=state.profile[p.key];
-      const pl=document.createElement('button'); pl.textContent='+';
-      m.onclick=()=>{ state.profile[p.key]=Math.max(p.min,(state.profile[p.key]|0)-1); b.textContent=state.profile[p.key]; save(); };
-      pl.onclick=()=>{ state.profile[p.key]=Math.min(p.max,(state.profile[p.key]|0)+1); b.textContent=state.profile[p.key]; save(); };
+      const pl=document.createElement('button'); pl.textContent='+'; pl.type='button';
+      m.onclick=()=>{ state.profile[p.key]=Math.max(p.min,(state.profile[p.key]|0)-1); b.textContent=state.profile[p.key]; };
+      pl.onclick=()=>{ state.profile[p.key]=Math.min(p.max,(state.profile[p.key]|0)+1); b.textContent=state.profile[p.key]; };
       w.appendChild(m); w.appendChild(b); w.appendChild(pl); row.appendChild(w);
     }else{
       const sw=document.createElement('button'); sw.className='sw'+(state.profile[p.key]?' on':''); sw.type='button';
       sw.setAttribute('aria-label',p.label);
-      sw.onclick=()=>{ state.profile[p.key]=!state.profile[p.key]; sw.classList.toggle('on',state.profile[p.key]); save(); };
+      sw.onclick=()=>{ state.profile[p.key]=!state.profile[p.key]; renderProfile(); };
       row.appendChild(sw);
     }
     box.appendChild(row);
   });
 }
-['address','inspector','access'].forEach(k=>{
-  $(k).addEventListener('input',()=>{ state[k]=$(k).value; save(); });
-});
-
 $('startbtn').onclick=async()=>{
   state.address=$('address').value.trim(); state.inspector=$('inspector').value.trim(); state.access=$('access').value.trim();
   if(!state.address){ alert('Enter the property address first.'); return; }
+  if(!state.inspector){ alert('Enter who is doing the inspection.'); return; }
+  if(state.sections && state.started && !confirm('Rebuild the checklist from these answers? Items you already checked keep their answers.')) return;
   const b=$('startbtn'); b.disabled=true; b.innerHTML='<span class="spin"></span>Building your checklist…';
   try{
     const r=await fetch('sections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:state.profile})});
     const j=await r.json();
-    state.sections=j.sections; state.idx=0; state.started=true; save();
-    show('walk'); renderWalk();
+    state.sections=j.sections; state.idx=0; state.started=true;
+    show('walk'); renderWalk(); save(); syncNow();
   }catch(e){ alert('Could not build the checklist: '+e.message); }
   b.disabled=false; b.textContent='Start the walkthrough';
 };
 
-/* ---------- walkthrough ---------- */
-function totals(){
-  let t=0,d=0;
-  (state.sections||[]).forEach(s=>s.items.forEach(i=>{ t++; if(state.marks[i.key]&&state.marks[i.key].s) d++; }));
-  return {t,d};
+/* ---------- photos (shrunk on the phone, stamped with the time taken) ---------- */
+const MAX_SIDE=1600;
+async function shrink(file){
+  try{
+    if(!window.createImageBitmap) return file;
+    const bmp=await createImageBitmap(file,{imageOrientation:'from-image'});
+    const k=Math.min(1, MAX_SIDE/Math.max(bmp.width,bmp.height));
+    const c=document.createElement('canvas'); c.width=Math.round(bmp.width*k); c.height=Math.round(bmp.height*k);
+    c.getContext('2d').drawImage(bmp,0,0,c.width,c.height); if(bmp.close) bmp.close();
+    const blob=await new Promise(res=>c.toBlob(res,'image/jpeg',0.85));
+    return (blob&&blob.size>0)?blob:file;
+  }catch(e){ return file; }
 }
-function secDone(s){ return s.items.every(i=>state.marks[i.key]&&state.marks[i.key].s); }
+async function uploadOne(file){
+  const body=await shrink(file); let last;
+  for(let a=0;a<3;a++){
+    if(a) await new Promise(r=>setTimeout(r,1500*a));
+    try{
+      const fd=new FormData(); fd.append('job',state.job); fd.append('taken',String(file.lastModified||''));
+      fd.append('photo',body,(file.name||'photo').replace(/\.[^.]+$/,'')+'.jpg');
+      const r=await fetch('upload',{method:'POST',body:fd});
+      if(r.ok){ const j=await r.json(); pm[j.id]={taken:j.taken,label:j.label}; return j.id; }
+      last=new Error('HTTP '+r.status); if(r.status===400) break;
+    }catch(e){ last=e; }
+  }
+  throw last||new Error('upload failed');
+}
+let uploading={};
+function photoBox(list, owner, rerender){
+  // list: array of photo ids (mutated). owner: unique string for the "Saving…" counter.
+  const w=document.createElement('div');
+  const lab=document.createElement('label'); lab.className='addph'; lab.textContent='+ Add photo';
+  const inp=document.createElement('input'); inp.type='file'; inp.accept='image/*'; inp.multiple=true; inp.style.display='none';
+  const iid='f_'+owner.replace(/[^a-z0-9]/gi,'_'); inp.id=iid; lab.setAttribute('for',iid);
+  inp.addEventListener('change',async e=>{
+    const fs=[...e.target.files]; e.target.value=''; let failed=0;
+    for(const f of fs){
+      uploading[owner]=(uploading[owner]||0)+1; pending++; rerender();
+      try{ list.push(await uploadOne(f)); save(); }catch(err){ failed++; }
+      uploading[owner]--; pending--; rerender();
+    }
+    if(failed) alert(failed+' photo'+(failed>1?'s':'')+' did not upload. Check your signal and add '+(failed>1?'them':'it')+' again.');
+  });
+  w.appendChild(lab); w.appendChild(inp);
+  const ph=document.createElement('div'); ph.className='phs';
+  list.forEach((pid,i)=>{
+    const c=document.createElement('div'); c.className='ph';
+    const img=document.createElement('img'); img.src='photo/'+state.job+'/'+pid; img.loading='lazy';
+    const t=pm[pid]&&(pm[pid].label||fmtTs(pm[pid].taken)); if(t){ const s=document.createElement('div'); s.className='ts'; s.textContent=t.replace(/ ET$/,''); c.appendChild(s); }
+    const x=document.createElement('button'); x.className='x'; x.textContent='×'; x.type='button';
+    x.onclick=()=>{ list.splice(i,1); save(); rerender(); };
+    c.insertBefore(img,c.firstChild); c.appendChild(x); ph.appendChild(c);
+  });
+  for(let i=0;i<(uploading[owner]||0);i++){ const u=document.createElement('div'); u.className='ph up'; u.textContent='Saving…'; ph.appendChild(u); }
+  w.appendChild(ph);
+  return w;
+}
+function fmtTs(iso){ if(!iso) return ''; try{ const d=new Date(iso); return d.toLocaleString('en-US',{month:'numeric',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}); }catch(e){ return ''; } }
 
+/* ---------- shared bits for flagged / added items ---------- */
+function qtyEl(m){
+  const r=document.createElement('div'); r.className='qrow'; r.innerHTML='<span>Quantity</span>';
+  const w=document.createElement('div'); w.className='cnt';
+  const a=document.createElement('button'); a.type='button'; a.textContent='−';
+  const b=document.createElement('b'); b.textContent=m.q||1;
+  const c=document.createElement('button'); c.type='button'; c.textContent='+';
+  a.onclick=()=>{ m.q=Math.max(1,(m.q||1)-1); b.textContent=m.q; save(); };
+  c.onclick=()=>{ m.q=Math.min(99,(m.q||1)+1); b.textContent=m.q; save(); };
+  w.appendChild(a); w.appendChild(b); w.appendChild(c); r.appendChild(w); return r;
+}
+function tagsEl(m, rerender){
+  const t=document.createElement('div'); t.className='tags';
+  [['p1','* Strongly recommended'],['p2','** Required'],['tc','Tenant charge (damage)']].forEach(([k,txt])=>{
+    const b=document.createElement('button'); b.type='button'; b.className='tag '+k;
+    const on = k==='tc' ? !!m.tc : (m.pr===(k==='p1'?1:2)); if(on) b.classList.add('on');
+    b.textContent=txt;
+    b.onclick=()=>{ if(k==='tc') m.tc=!m.tc; else { const v=(k==='p1'?1:2); m.pr=(m.pr===v?0:v); } save(); rerender(); };
+    t.appendChild(b);
+  });
+  return t;
+}
+function tradeSel(m){
+  const s=document.createElement('select'); s.className='sel'; s.style.width='100%'; s.style.marginTop='8px';
+  TRADES.forEach(t=>{ const o=document.createElement('option'); o.value=t; o.textContent=t; if((m.trade||'Handyman')===t) o.selected=true; s.appendChild(o); });
+  if(!m.trade) m.trade='Handyman';
+  s.onchange=()=>{ m.trade=s.value; save(); }; return s;
+}
+
+/* ---------- walkthrough ---------- */
+function totals(){ let t=0,d=0; (state.sections||[]).forEach(s=>s.items.forEach(i=>{ t++; if(state.marks[i.key]&&state.marks[i.key].s) d++; })); return {t,d}; }
+function secMissing(s){ return missingList().filter(m=>m.sec===state.sections.indexOf(s)).length; }
 function renderWalk(){
   const s=state.sections[state.idx];
   $('secname').textContent=s.name;
   const tt=totals();
   $('pcount').textContent='Area '+(state.idx+1)+' of '+state.sections.length+' · '+tt.d+' of '+tt.t+' checked';
   $('pfill').style.width=(tt.t?Math.round(tt.d/tt.t*100):0)+'%';
+  // room photo
+  const ov=$('ovw'); ov.innerHTML='';
+  if(s.overview){
+    const list=state.overview[s.id]||(state.overview[s.id]=[]);
+    const b=document.createElement('div'); b.className='ovw'+(list.length?' ok':'');
+    b.innerHTML='<div class="ilabel">Room photo'+(list.length?' ✓':' (required)')+'</div><div class="ihint">Stand in the doorway and get the whole area. Add more angles if anything is damaged. This is the move-out record.</div>';
+    b.appendChild(photoBox(list,'ov_'+s.id,renderWalk)); ov.appendChild(b);
+  }
   const box=$('items'); box.innerHTML='';
   s.items.forEach(it=>box.appendChild(itemEl(it)));
-  $('other').value=state.others[s.id]||'';
-  $('nextbtn').textContent=(state.idx===state.sections.length-1)?'Finish → Review':'Next';
+  const cb=$('customs'); cb.innerHTML='';
+  (state.custom[s.id]||[]).forEach((c,i)=>cb.appendChild(customEl(s,c,i)));
+  $('nextbtn').textContent=(state.idx===state.sections.length-1)?'Finish →':'Next';
   const jp=$('jump'); jp.innerHTML='';
+  const miss=missingList();
   state.sections.forEach((sec,i)=>{
     const o=document.createElement('option'); o.value=i;
-    o.textContent=(secDone(sec)?'✓ ':'• ')+sec.name; if(i===state.idx)o.selected=true;
+    const n=miss.filter(m=>m.sec===i).length;
+    o.textContent=(n?'• ':'✓ ')+sec.name+(n?'  ('+n+' left)':''); if(i===state.idx)o.selected=true;
     jp.appendChild(o);
   });
-  save();
 }
-
 function itemEl(it){
   const m=state.marks[it.key]||(state.marks[it.key]={s:'',n:'',p:[]});
   const d=document.createElement('div'); d.className='item'+(m.s==='flag'?' flagged':'')+(m.s&&m.s!=='flag'?' done':'');
   d.innerHTML='<div class="ilabel">'+esc(it.label)+'</div><div class="ihint">'+esc(it.hint)+'</div>';
   const st=document.createElement('div'); st.className='states';
   [['ok','OK'],['flag','Needs attention'],['na','N/A']].forEach(([k,txt])=>{
-    const b=document.createElement('button'); b.className=k+(m.s===k?' on':''); b.textContent=txt;
-    b.onclick=()=>{ m.s=(m.s===k?'':k); if(m.s!=='flag'){m.n='';} save(); renderWalk(); };
+    const b=document.createElement('button'); b.type='button'; b.className=k+(m.s===k?' on':''); b.textContent=txt;
+    b.onclick=()=>{ m.s=(m.s===k?'':k); if(m.s==='flag'&&!m.q) m.q=1; save(); renderWalk(); };
     st.appendChild(b);
   });
   d.appendChild(st);
-  if(m.s==='flag') d.appendChild(detailEl(it,m));
+  if(m.s==='flag'){
+    const w=document.createElement('div'); w.className='detail';
+    w.innerHTML='<div class="fix"><b>Goes on the scope as</b>'+esc(it.fix)+'</div>';
+    const ta=document.createElement('textarea'); ta.style.marginTop='8px';
+    ta.placeholder='Required: what is wrong and exactly where. e.g. "2 of 3 blinds bent, both on the front window"';
+    ta.value=m.n||''; ta.addEventListener('input',()=>{ m.n=ta.value; save(); });
+    ta.addEventListener('blur',()=>renderJumpOnly());
+    w.appendChild(ta);
+    w.appendChild(qtyEl(m));
+    w.appendChild(tagsEl(m,renderWalk));
+    if(!(m.p||[]).length) { const r=document.createElement('div'); r.className='req'; r.textContent='Photo required'; w.appendChild(r); }
+    m.p=m.p||[]; w.appendChild(photoBox(m.p,it.key,renderWalk));
+    d.appendChild(w);
+  }
   return d;
 }
-
-function detailEl(it,m){
-  const w=document.createElement('div'); w.className='detail';
-  const ta=document.createElement('textarea');
-  ta.placeholder='What is wrong with it? e.g. "torn at the bottom, daylight showing"';
-  ta.value=m.n||'';
-  ta.addEventListener('input',()=>{ m.n=ta.value; save(); });
-  w.appendChild(ta);
-  const lab=document.createElement('label'); lab.className='addph'; lab.textContent='+ Add photo';
-  const inp=document.createElement('input'); inp.type='file'; inp.accept='image/*'; inp.multiple=true; inp.style.display='none';
-  const iid='f_'+it.key.replace(/[^a-z0-9]/gi,'_'); inp.id=iid; lab.setAttribute('for',iid);
-  inp.addEventListener('change',e=>{ const fs=[...e.target.files]; e.target.value=''; addPhotos(m,fs); });
-  w.appendChild(lab); w.appendChild(inp);
-  const ph=document.createElement('div'); ph.className='phs';
-  (m.p||[]).forEach((pid,i)=>{
-    const c=document.createElement('div'); c.className='ph';
-    const img=document.createElement('img'); img.src='photo/'+state.job+'/'+pid;
-    img.onerror=()=>{ m.p.splice(i,1); save(); renderWalk(); };
-    const x=document.createElement('button'); x.className='x'; x.textContent='×';
-    x.onclick=()=>{ m.p.splice(i,1); save(); renderWalk(); };
-    c.appendChild(img); c.appendChild(x); ph.appendChild(c);
-  });
-  for(let i=0;i<(m.up||0);i++){ const u=document.createElement('div'); u.className='ph up'; u.textContent='Saving…'; ph.appendChild(u); }
-  w.appendChild(ph);
-  return w;
+function renderJumpOnly(){ /* keep the "left" counts fresh without redrawing the textarea being typed in */
+  const jp=$('jump'); const miss=missingList();
+  [...jp.options].forEach((o,i)=>{ const n=miss.filter(m=>m.sec===i).length; const sec=state.sections[i]; o.textContent=(n?'• ':'✓ ')+sec.name+(n?'  ('+n+' left)':''); });
 }
-
-async function addPhotos(m,files){
-  m.p=m.p||[];
-  for(const f of files){
-    m.up=(m.up||0)+1; pending++; renderCurrent();
-    try{
-      const fd=new FormData(); fd.append('job',state.job); fd.append('photo',f,f.name||'photo.jpg');
-      const r=await fetch('upload',{method:'POST',body:fd});
-      if(!r.ok) throw new Error('upload failed');
-      m.p.push((await r.json()).id); save();
-    }catch(e){}
-    m.up--; pending--; renderCurrent();
-  }
+function customEl(s,c,i){
+  const d=document.createElement('div'); d.className='cust';
+  d.innerHTML='<div class="ilabel">Added item</div>';
+  const ta=document.createElement('textarea'); ta.style.marginTop='6px'; ta.placeholder='What needs to be done, e.g. "Replace cracked threshold at front door"';
+  ta.value=c.task||''; ta.addEventListener('input',()=>{ c.task=ta.value; save(); }); d.appendChild(ta);
+  d.appendChild(tradeSel(c)); d.appendChild(qtyEl(c)); d.appendChild(tagsEl(c,renderWalk));
+  c.p=c.p||[]; if(!c.p.length){ const r=document.createElement('div'); r.className='req'; r.textContent='Photo required'; d.appendChild(r); }
+  d.appendChild(photoBox(c.p,'c_'+c.id,renderWalk));
+  const rm=document.createElement('button'); rm.type='button'; rm.className='clearbtn'; rm.style.marginTop='10px'; rm.textContent='Remove this item';
+  rm.onclick=()=>{ if(confirm('Remove this added item?')){ state.custom[s.id].splice(i,1); save(); renderWalk(); } };
+  d.appendChild(rm); return d;
 }
-function renderCurrent(){ if(!$('v-walk').classList.contains('hide')) renderWalk(); else if(!$('v-review').classList.contains('hide')) renderReview(); }
+$('addcustom').onclick=()=>{ const s=state.sections[state.idx]; (state.custom[s.id]=state.custom[s.id]||[]).push({id:newId(10),task:'',trade:'Handyman',q:1,pr:0,tc:false,p:[]}); save(); renderWalk();
+  setTimeout(()=>{ const t=$('customs').querySelectorAll('textarea'); if(t.length) t[t.length-1].focus(); },50); };
+$('prevbtn').onclick=()=>{ if(state.idx>0){ state.idx--; save(); renderWalk(); window.scrollTo(0,0);} else { fillSetup(); show('setup'); } };
+$('nextbtn').onclick=()=>{ if(state.idx<state.sections.length-1){ state.idx++; save(); renderWalk(); window.scrollTo(0,0); } else openFinish(); };
+$('jump').onchange=e=>{ state.idx=+e.target.value; save(); renderWalk(); window.scrollTo(0,0); };
+$('tofinish').onclick=()=>openFinish();
 
-$('other').addEventListener('input',()=>{ state.others[state.sections[state.idx].id]=$('other').value; save(); });
-$('allok').onclick=()=>{
-  const s=state.sections[state.idx];
-  s.items.forEach(i=>{ const m=state.marks[i.key]||(state.marks[i.key]={s:'',n:'',p:[]}); if(!m.s) m.s='ok'; });
-  save(); renderWalk();
-};
-$('prevbtn').onclick=()=>{ if(state.idx>0){ state.idx--; renderWalk(); window.scrollTo(0,0);} else { show('setup'); } };
-$('nextbtn').onclick=()=>{
-  if(state.idx<state.sections.length-1){ state.idx++; renderWalk(); window.scrollTo(0,0); }
-  else { show('review'); renderReview(); }
-};
-$('jump').onchange=e=>{ state.idx=+e.target.value; renderWalk(); window.scrollTo(0,0); };
-
-/* ---------- review ---------- */
-function flagged(){
+/* ---------- finish ---------- */
+function missingList(){
   const out=[];
-  (state.sections||[]).forEach(s=>{
-    s.items.forEach(i=>{ const m=state.marks[i.key];
-      if(m&&m.s==='flag') out.push({zone:s.zone,room:s.name,label:i.label,note:m.n||'',photos:m.p||[],key:i.key}); });
-    const o=(state.others[s.id]||'').trim();
-    if(o) out.push({zone:s.zone,room:s.name,label:'Other item noted in this area',note:o,photos:[],key:'other:'+s.id});
+  (state.sections||[]).forEach((sec,si)=>{
+    if(sec.overview && !(state.overview[sec.id]||[]).length) out.push({sec:si,room:sec.name,what:'Room photo'});
+    sec.items.forEach(it=>{ const m=state.marks[it.key]||{};
+      if(!m.s) out.push({sec:si,room:sec.name,what:'Not checked: '+it.label});
+      else if(m.s==='flag'){ if(!(m.n||'').trim()) out.push({sec:si,room:sec.name,what:'Needs a note: '+it.label});
+                            if(!(m.p||[]).length) out.push({sec:si,room:sec.name,what:'Needs a photo: '+it.label}); } });
+    (state.custom[sec.id]||[]).forEach(c=>{ if(!(c.task||'').trim()) out.push({sec:si,room:sec.name,what:'Added item has no description'});
+      else if(!(c.p||[]).length) out.push({sec:si,room:sec.name,what:'Needs a photo: '+c.task.slice(0,60)}); });
   });
   return out;
 }
-function renderReview(){
-  const fl=flagged(); const body=$('reviewbody'); body.innerHTML='';
-  if(!fl.length){
-    body.innerHTML='<div class="empty"><b>Nothing flagged.</b><br>Either the property is ready, or you still have items to check. There is no punchlist to build until something is flagged.</div>';
-    $('genbtn').disabled=true; return;
-  }
-  $('genbtn').disabled=false;
-  let zone='';
-  fl.forEach(f=>{
-    if(f.zone!==zone){ zone=f.zone; const z=document.createElement('div'); z.className='rzone'; z.textContent=zone; body.appendChild(z); }
-    const g=document.createElement('div'); g.className='rgroup';
-    g.innerHTML='<h4>'+esc(f.room)+'</h4>';
-    const c=document.createElement('div'); c.className='item flagged';
-    c.innerHTML='<div class="ilabel">'+esc(f.label)+'</div>';
-    const ta=document.createElement('textarea'); ta.style.marginTop='8px'; ta.style.minHeight='56px';
-    ta.placeholder='What is wrong with it?'; ta.value=f.note;
-    ta.addEventListener('input',()=>{
-      if(f.key.indexOf('other:')===0) state.others[f.key.slice(6)]=ta.value;
-      else state.marks[f.key].n=ta.value;
-      save();
-    });
-    c.appendChild(ta);
-    if(f.photos.length){
-      const ph=document.createElement('div'); ph.className='phs';
-      f.photos.forEach(pid=>{ const d=document.createElement('div'); d.className='ph';
-        const im=document.createElement('img'); im.src='photo/'+state.job+'/'+pid; d.appendChild(im); ph.appendChild(d); });
-      c.appendChild(ph);
-    }
-    const rm=document.createElement('button'); rm.className='addph'; rm.style.borderColor='#c9a9a0'; rm.style.color='#b4442f';
-    rm.style.background='#fbeeea'; rm.textContent='Remove from punchlist';
-    rm.onclick=()=>{ if(f.key.indexOf('other:')===0) state.others[f.key.slice(6)]='';
-                     else { state.marks[f.key].s='ok'; state.marks[f.key].n=''; }
-                     save(); renderReview(); };
-    c.appendChild(rm);
-    g.appendChild(c); body.appendChild(g);
-  });
+function openFinish(){ show('finish'); $('extranotes').value=state.extra||''; renderFinish(); }
+function renderFinish(list){
+  const miss=list||missingList(); const box=$('missbox');
+  if(!miss.length){ box.innerHTML='<div class="stamp">Everything is checked, every flag has a note and photo, and every room has a photo. Ready to complete.</div>'; $('completebtn').disabled=false; return; }
+  $('completebtn').disabled=true;
+  let h='<div class="miss"><b style="font-size:13.5px">'+miss.length+' thing'+(miss.length>1?'s':'')+' left before you can complete it</b>';
+  miss.slice(0,80).forEach((m,i)=>{ h+='<div class="mrow"><span><b>'+esc(m.room)+':</b> '+esc(m.what)+'</span><button data-sec="'+m.sec+'">Go</button></div>'; });
+  if(miss.length>80) h+='<div class="hint">…and '+(miss.length-80)+' more</div>';
+  box.innerHTML=h+'</div>';
+  box.querySelectorAll('button[data-sec]').forEach(b=>b.onclick=()=>{ state.idx=+b.dataset.sec; save(); show('walk'); renderWalk(); });
 }
 $('extranotes').addEventListener('input',()=>{ state.extra=$('extranotes').value; save(); });
 $('backtowalk').onclick=()=>{ show('walk'); renderWalk(); };
-
-$('genbtn').onclick=async()=>{
-  if(pending>0){ alert('Hang on — photos are still saving.'); return; }
-  const res=$('result'); const b=$('genbtn');
-  b.disabled=true; b.innerHTML='<span class="spin"></span>Building the punchlist…';
-  const fd=new FormData();
-  fd.append('job',state.job); fd.append('address',state.address); fd.append('access',state.access||'');
-  fd.append('inspector',state.inspector||''); fd.append('notes',state.extra||'');
-  fd.append('flags',JSON.stringify(flagged().map(f=>({zone:f.zone,room:f.room,label:f.label,note:f.note,photos:f.photos}))));
+$('completebtn').onclick=async()=>{
+  if(pending>0){ alert('Hang on, photos are still saving.'); return; }
+  const b=$('completebtn'); b.disabled=true; b.innerHTML='<span class="spin"></span>Completing…';
   try{
-    const r=await fetch('generate',{method:'POST',body:fd});
+    await syncNow(); if(dirty) throw new Error('Could not save to the cloud. Check your connection and try again.');
+    const r=await fetch('api/complete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job:state.job,by:state.inspector||me()})});
     const j=await r.json();
-    if(!r.ok) throw new Error(j.error||'Generation failed');
-    lastJob=j.job;
-    let h='<b>Punchlist ready.</b> <span class="hint">'+j.flagged+' item(s) flagged · '+j.photos+' photo(s)</span>';
-    h+='<div class="dl"><a href="download/'+j.job+'/docx">Download Word (.docx)</a></div>';
-    h+='<div class="emailhead">Email a copy</div><div class="emailrow">';
-    h+='<button class="emailbtn" data-t="info">info@dspropertiesnc.com</button>';
-    h+='<button class="emailbtn" data-t="admin">admin@dspropertiesnc.com</button>';
-    h+='<button class="emailbtn" data-t="john">john@dspropertiesnc.com</button>';
-    h+='<button class="emailbtn" data-t="alina">alina@dspropertiesnc.com</button></div>';
-    h+='<div class="customrow"><input id="customemail" type="email" inputmode="email" placeholder="Or type an email address…"><button class="emailbtn" id="customsend">Send</button></div>';
-    h+='<div id="emailmsg"></div>';
-    j.sections.forEach(s=>{ const subs=s.subs.map(x=>x.name+' ('+x.count+')').join(', ');
-      h+='<div class="sum"><b>'+s.name+'</b>: '+(subs||'—')+' · '+s.photos+' photo(s)</div>'; });
-    h+='<div class="sum" style="color:#666;margin-top:8px">Need a PDF? Open the file and choose File → Save As / Print → PDF.</div>';
-    if(j.mode==='fallback') h+='<div class="warn">Server has no AI key set, so items were listed exactly as flagged rather than rewritten as repair instructions.</div>';
-    res.innerHTML=h; res.classList.remove('hide');
-    res.querySelectorAll('.emailbtn[data-t]').forEach(x=>{ x.onclick=()=>sendEmail(x.dataset.t,x); });
-    $('customsend').onclick=()=>sendCustom($('customsend'));
-    res.scrollIntoView({behavior:'smooth'});
-  }catch(e){ res.innerHTML='<b>Error:</b> '+esc(e.message); res.classList.remove('hide'); }
-  b.disabled=false; b.textContent='Generate punchlist';
+    if(!r.ok){ if(j.missing){ renderFinish(j.missing); throw new Error('A few things are still missing (listed above).'); } throw new Error(j.error||'Failed'); }
+    state.completedAt=j.completedAt; save(); openDone();
+  }catch(e){ alert(e.message); }
+  b.innerHTML='Mark inspection complete'; b.disabled=!!missingList().length;
 };
 
-async function doEmail(fd,btn,label){
-  btn.disabled=true; btn.textContent='Sending…';
+/* ---------- complete: scope, follow-up, added items ---------- */
+let fuTimer=null, tab='sow';
+function openDone(){
+  show('done'); $('doneaddr').textContent=state.address;
+  $('donestamp').textContent='Inspection completed '+fmtTs(state.completedAt)+(state.completedBy?' by '+state.completedBy:(state.inspector?' by '+state.inspector:''))+'. The original walk is locked.';
+  setTab(tab);
+}
+function setTab(t){
+  tab=t; document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
+  ['sow','fu','add'].forEach(k=>$('t-'+k).classList.toggle('hide',k!==t));
+  clearInterval(fuTimer);
+  if(t==='fu'){ loadFollowup(); fuTimer=setInterval(()=>{ if(view==='done'&&tab==='fu'&&!document.hidden) loadFollowup(); },15000); }
+  if(t==='add') renderAdd();
+}
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
+
+async function gen(by){
+  const res=$('sowres'); res.innerHTML='<div class="hint" style="margin-top:12px"><span class="spin" style="border-color:#a78147;border-top-color:transparent"></span>Building…</div>';
   try{
-    fd.append('address',state.address||''); fd.append('inspector',state.inspector||'');
-    const ctl=new AbortController(); const timer=setTimeout(()=>ctl.abort(),45000);
-    let r,j;
-    try{ r=await fetch('email',{method:'POST',body:fd,signal:ctl.signal}); j=await r.json(); }
-    finally{ clearTimeout(timer); }
+    await syncNow();
+    const r=await fetch('generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job:state.job,by})});
+    const j=await r.json(); if(!r.ok) throw new Error(j.error||'Failed');
+    let h='<div class="card"><b>Scope of Work ready ('+(by==='trade'?'by trade':'by room')+')</b><div class="sum">'+j.lines+' repair line'+(j.lines===1?'':'s')+
+      ' + '+j.standard+' standard turn lines'+(j.tc?' · '+j.tc+' tenant charge':'')+(j.added?' · '+j.added+' added after scope':'')+(j.done?' · '+j.done+' of '+j.all+' done':'')+'</div>';
+    h+='<div class="dl"><a href="'+j.url+'">Download Word (.docx)</a></div>';
+    h+='<div class="emailhead">Email a copy</div><div class="emailrow">';
+    ['info','admin','john','alina'].forEach(t=>{ h+='<button class="emailbtn" data-t="'+t+'">'+t+'@dspropertiesnc.com</button>'; });
+    h+='</div><div class="customrow"><input id="customemail" type="email" inputmode="email" placeholder="Or a contractor\'s email…"><button class="emailbtn" id="customsend">Send</button></div><div id="emailmsg"></div></div>';
+    res.innerHTML=h;
+    res.querySelectorAll('.emailbtn[data-t]').forEach(x=>x.onclick=()=>sendEmail(by,{target:x.dataset.t},x));
+    $('customsend').onclick=()=>{ const to=($('customemail').value||'').trim(); if(!to){ $('emailmsg').innerHTML='<div class="warn">Enter an email address.</div>'; return; } sendEmail(by,{target:'custom',to},$('customsend')); };
+  }catch(e){ res.innerHTML='<div class="warn">'+esc(e.message)+'</div>'; }
+}
+$('genroom').onclick=()=>gen('room'); $('gentrade').onclick=()=>gen('trade');
+async function sendEmail(by,o,btn){
+  const label=btn.textContent; btn.disabled=true; btn.textContent='Sending…';
+  try{
+    const fd=new FormData(); fd.append('job',state.job); fd.append('by',by); fd.append('target',o.target); if(o.to) fd.append('to',o.to);
+    const ctl=new AbortController(); const tm=setTimeout(()=>ctl.abort(),45000);
+    let r,j; try{ r=await fetch('email',{method:'POST',body:fd,signal:ctl.signal}); j=await r.json(); } finally{ clearTimeout(tm); }
     if(!r.ok) throw new Error(j.error||'Failed to send');
     btn.classList.add('sent'); btn.textContent='Sent ✓';
-  }catch(e){
-    if(e.name==='AbortError') e={message:'The mail server did not respond. The punchlist is saved — try again, or download and send it manually.'};
-    btn.disabled=false; btn.textContent=label;
-    $('emailmsg').innerHTML='<div class="warn">'+esc(e.message)+'</div>';
-  }
-}
-function sendEmail(t,btn){ if(!lastJob)return; const fd=new FormData(); fd.append('job',lastJob); fd.append('target',t); doEmail(fd,btn,btn.textContent); }
-function sendCustom(btn){
-  if(!lastJob)return;
-  const to=($('customemail').value||'').trim();
-  if(!to){ $('emailmsg').innerHTML='<div class="warn">Enter an email address.</div>'; return; }
-  const fd=new FormData(); fd.append('job',lastJob); fd.append('target','custom'); fd.append('to',to);
-  doEmail(fd,btn,'Send');
+  }catch(e){ btn.disabled=false; btn.textContent=label; $('emailmsg').innerHTML='<div class="warn">'+esc(e.name==='AbortError'?'The mail server did not respond. Download it and send it manually.':e.message)+'</div>'; }
 }
 
-$('clearbtn').onclick=()=>{
-  if(confirm('Clear this whole inspection — address, every item you checked, notes and photos — and start over? This cannot be undone.')){
-    state=blank(); save();
-    $('address').value=''; $('inspector').value=''; $('access').value=''; $('extranotes').value=''; $('result').classList.add('hide');
-    renderProfile(); show('setup');
-  }
+async function loadFollowup(){
+  try{
+    const j=await (await fetch('api/lines/'+state.job)).json();
+    $('fucount').textContent=j.done+' of '+j.total+' done';
+    const box=$('fulist'); box.innerHTML=''; let g='';
+    const remain=$('furemain').checked;
+    j.lines.forEach(l=>{
+      if(remain&&l.done) return;
+      if(l.group!==g){ g=l.group; const h=document.createElement('div'); h.className='fgroup'; h.textContent=g; box.appendChild(h); }
+      const d=document.createElement('div'); d.className='fu'+(l.done?' done':'');
+      const mark=l.priority===2?'<b class="p2">** </b>':(l.priority===1?'<b>* </b>':'');
+      d.innerHTML='<div class="cb">'+(l.done?'☑':'☐')+'</div><div style="flex:1"><div class="ft'+(l.priority===2?' p2':'')+'">'+mark+esc(l.task)+(l.qty>1?' (Qty '+l.qty+')':'')+
+        (l.tc?'<span class="tcb">TENANT CHARGE</span>':'')+'</div><div class="fm">'+esc(l.trade)+(l.note?' · '+esc(l.note):'')+(l.done?'<br>Done '+esc(l.doneLabel):'')+'</div></div>';
+      d.onclick=async()=>{
+        if(!me()){ const n=prompt('Your name (stamped on the check-off):'); if(!n) return; $('me').value=n; try{ localStorage.setItem(LSME,n); }catch(e){} }
+        d.style.opacity=.4;
+        try{ const r=await fetch('api/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job:state.job,line:l.id,done:!l.done,by:me()})});
+             if(!r.ok) throw new Error(); }catch(e){ alert('Not saved: check your connection.'); }
+        loadFollowup();
+      };
+      box.appendChild(d);
+    });
+  }catch(e){ $('fucount').textContent='Could not load. Check your connection.'; }
+}
+$('furemain').onchange=loadFollowup;
+
+let draft=null;
+function renderAdd(){
+  const rs=$('a-room'); rs.innerHTML='';
+  (state.sections||[]).forEach(s=>{ const o=document.createElement('option'); o.value=s.zone+'|'+s.name; o.textContent=s.name; rs.appendChild(o); });
+  ['Interior|Whole unit','Exterior|Exterior (general)'].forEach(v=>{ const o=document.createElement('option'); o.value=v; o.textContent=v.split('|')[1]; rs.appendChild(o); });
+  if(!draft) draft={id:newId(10),task:'',trade:'Handyman',q:1,pr:0,tc:false,p:[],n:''};
+  const ts=$('a-trade'); ts.innerHTML=''; TRADES.forEach(t=>{ const o=document.createElement('option'); o.value=t; o.textContent=t; if(draft.trade===t) o.selected=true; ts.appendChild(o); });
+  ts.onchange=()=>{ draft.trade=ts.value; };
+  $('a-task').value=draft.task; $('a-task').oninput=()=>{ draft.task=$('a-task').value; };
+  const ex=$('a-extra'); ex.innerHTML='';
+  ex.appendChild(qtyEl(draft)); ex.appendChild(tagsEl(draft,renderAdd)); ex.appendChild(photoBox(draft.p,'add_'+draft.id,renderAdd));
+  const lst=$('addedlist'); lst.innerHTML='';
+  const live=(state.addenda||[]).filter(a=>!a.deleted);
+  if(live.length){ const h=document.createElement('div'); h.className='fgroup'; h.textContent='Added after original scope'; lst.appendChild(h); }
+  live.forEach(a=>{
+    const d=document.createElement('div'); d.className='fu';
+    d.innerHTML='<div style="flex:1"><div class="ft">'+(a.pr===2?'<b class="p2">** </b>':(a.pr===1?'<b>* </b>':''))+esc(a.room)+': '+esc(a.task)+(a.q>1?' (Qty '+a.q+')':'')+(a.tc?'<span class="tcb">TENANT CHARGE</span>':'')+
+      '</div><div class="fm">'+esc(a.trade)+' · added '+esc(fmtTs(a.addedAt))+(a.by?' by '+esc(a.by):'')+'</div></div>';
+    const x=document.createElement('button'); x.className='clearbtn'; x.textContent='Remove'; x.type='button';
+    x.onclick=e=>{ e.stopPropagation(); if(confirm('Remove this added item from the scope?')){ a.deleted=true; save(); syncNow().then(renderAdd); } };
+    d.appendChild(x); lst.appendChild(d);
+  });
+}
+$('a-save').onclick=async()=>{
+  if(!(draft.task||'').trim()){ alert('Describe what needs to be done.'); return; }
+  if(pending>0){ alert('Hang on, photos are still saving.'); return; }
+  const [zone,room]=$('a-room').value.split('|');
+  state.addenda.push(Object.assign({},draft,{task:draft.task.trim(),zone,room,by:me()||'',trade:$('a-trade').value}));
+  draft=null; save(); await syncNow(); renderAdd();
+  alert('Added. Regenerate the Scope of Work to include it.');
 };
+$('reopenbtn').onclick=async()=>{
+  if(!confirm('Reopen the walkthrough? This removes the completed stamp until it is completed again, and the reopen is logged.')) return;
+  await fetch('api/reopen',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job:state.job,by:me()})});
+  state.completedAt=null; save(); show('walk'); renderWalk();
+};
+$('donehome').onclick=()=>{ show('home'); loadList(); };
 
-/* ---------- boot (survives the iOS camera page reload) ---------- */
+/* ---------- boot ---------- */
 (function boot(){
-  const saved=load();
-  if(saved&&saved.job){
-    state=Object.assign(blank(),saved);
-    state.marks=state.marks||{}; state.others=state.others||{};
-    Object.values(state.marks).forEach(m=>{ m.up=0; });
+  let saved=null; try{ saved=JSON.parse(localStorage.getItem(LS)||'null'); }catch(e){}
+  if(saved&&saved.job&&saved.v===2){
+    state=Object.assign(blank(),saved); ['marks','overview','custom'].forEach(k=>{ state[k]=state[k]||{}; }); state.addenda=state.addenda||[];
+    const v=saved._view;
+    if(saved._dirty&&state.started) syncNow();
+    // The phone camera can reload the page mid-walk: come straight back to where we were.
+    if(v==='walk'&&state.sections&&!state.completedAt){ fetch('api/load/'+state.job).then(r=>r.json()).then(j=>{ pm=(j&&j.photoMeta)||{}; if(view==='walk') renderWalk(); }).catch(()=>{});
+      show('walk'); renderWalk(); return; }
+    if(v==='finish'&&state.sections){ openFinish(); return; }
+    if(v==='done'&&state.completedAt){ openJob(state.job); return; }
+    if(v==='setup'){ fillSetup(); show('setup'); return; }
   }
-  $('address').value=state.address||''; $('inspector').value=state.inspector||'';
-  $('access').value=state.access||''; $('extranotes').value=state.extra||'';
-  renderProfile();
-  if(state.started&&state.sections&&state.sections.length){
-    const tt=totals();
-    $('resumewhat').textContent=(state.address||'Unsaved property')+' — '+tt.d+' of '+tt.t+' items checked';
-    $('resumebox').classList.remove('hide');
-    $('resumeyes').onclick=()=>{ $('resumebox').classList.add('hide'); show('walk'); renderWalk(); };
-    $('resumeno').onclick=()=>{ if(confirm('Discard the inspection in progress and start a new one?')){ state=blank(); save();
-      $('address').value=''; $('inspector').value=''; $('access').value=''; renderProfile(); $('resumebox').classList.add('hide'); } };
-  }
-  show('setup');
+  show('home'); loadList();
 })();
 </script>
 </body>
