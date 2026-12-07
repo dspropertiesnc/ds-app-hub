@@ -11,7 +11,7 @@ from reportlab.lib.pagesizes import letter
 from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import (BaseDocTemplate, PageTemplate, Frame, Paragraph, Spacer, Table, TableStyle,
-                                CondPageBreak)
+                                CondPageBreak, PageBreak)
 
 W, H = letter
 M = 48
@@ -312,6 +312,8 @@ def build_pdf(data, path):
     if cmp_:
         _rent_section(story, cmp_, owner)
     if val:
+        if cmp_:
+            story.append(PageBreak())   # the value estimate always starts its own page, apart from the rent comps
         _value_section(story, val)
     if mkt:
         _market_section(story, mkt, owner)

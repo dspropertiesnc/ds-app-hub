@@ -209,8 +209,12 @@ class AppTests(unittest.TestCase):
         def text(resp):
             return " ".join(p.extract_text() for p in PdfReader(io.BytesIO(resp.data)).pages)
         r = c.post("/rent-comps/api/report", json={"address": addr, "compare": cmp_, "value": val})
-        t = text(r); r.close()
+        pages = [p.extract_text() for p in PdfReader(io.BytesIO(r.data)).pages]
+        t = " ".join(pages); r.close()
         self.assertIn("RentCast", t)
+        vpage = [i for i, p in enumerate(pages) if "Value estimate" in p][0]
+        self.assertNotIn("Rentometer comps", pages[vpage])            # value estimate gets its own page
+        self.assertNotIn("RentCast comps", pages[vpage])
         self.assertIn("152,000", t)
         r = c.post("/rent-comps/api/report", json={"address": addr, "compare": cmp_, "value": val,
                                                    "owner_facing": True, "prepared_for": "Ann Hardee"})
