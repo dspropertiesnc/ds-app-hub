@@ -6,22 +6,27 @@ from app import app
 from tools.makeready import checklist as CL, sow
 
 # --- checklist: per-location items come from the setup answers ---
-secs = CL.build({"bedrooms": 2, "bathrooms": 1, "levels": 2, "garage": True, "garage_doors": 2})
+secs = CL.build({"bedrooms": 2, "bathrooms": 1, "levels": 2, "garage": True, "garage_doors": 2, "garage_cars": 2})
+assert any("(2 total)" in i["fix"] for s in secs for i in s["items"])
+assert not any("anti-tip" in i["label"].lower() or "peephole" in i["label"].lower() for s in secs for i in s["items"])
 keys = [i["key"] for s in secs for i in s["items"]]
 assert len(keys) == len(set(keys)), "item keys must be unique"
 labels = [i["label"] for s in secs for i in s["items"]]
 assert sum("Smoke detector on Level" in l for l in labels) == 2
 assert sum("CO detector on Level" in l for l in labels) == 2
 assert any("CO detector in the garage" in l for l in labels)
-assert sum(l.startswith("2 working remotes for door") for l in labels) == 2
+assert sum(l.startswith("1 working remote per car space") for l in labels) == 1
+assert sum(l.startswith("Overhead door #") and "auto-reverses" in l for l in labels) == 2
 assert sum("Smoke detector in this bedroom" in l for l in labels) == 2
 assert all(i["fix"] and i["trade"] in CL.TRADES for s in secs for i in s["items"])
 assert not any(s["id"] == "garage" for s in CL.build({"garage": False}))
-# paint rule follows the setup answer
-assert any("corner to corner" in t and "No exact paint" in t for t, _ in CL.standard_lines({"paint_on_file": False}))
-assert any(t.startswith("Touch up walls") for t, _ in CL.standard_lines({"paint_on_file": True}))
-assert any("Flea" in t for t, _ in CL.standard_lines({"pets_prior": True}))
-assert not any("Flea" in t for t, _ in CL.standard_lines({"pets_prior": False}))
+# paint rule follows the setup answer (it's the fix text of the paint item)
+paint = lambda pof: next(i["fix"] for s in CL.build({"paint_on_file": pof}) for i in s["items"] if s["id"] == "living" and i["label"].startswith("Walls & ceiling paint"))
+assert paint(False).startswith("Repaint affected walls corner to corner") and paint(True).startswith("Touch up with the exact paint")
+# contractor sees only real every-turn work; D&S's own tasks stay internal
+con = [t for t, _, c in CL.standard_lines({}) if c]
+assert any(t.startswith("Deep clean") for t in con) and not any("Rekey" in t or "keypad" in t for t in con)
+assert not any("Flea" in t or "120" in t for t, _, _ in CL.standard_lines({}))
 
 c = app.test_client()
 job = "ab" * 16
@@ -53,13 +58,15 @@ for s in secs:
         state["overview"][s["id"]] = [photo()]
 blind = next(i for s in secs for i in s["items"] if i["label"].startswith("Every window has a working blind"))
 seat = next(i for s in secs for i in s["items"] if i["label"].startswith("Toilet seat"))
-state["marks"][blind["key"]] = {"s": "flag", "n": "bent slats", "q": 3, "pr": 2, "p": []}
-state["marks"][seat["key"]] = {"s": "flag", "n": "cracked", "q": 1, "tc": True, "p": [photo()]}
+state["marks"][blind["key"]] = {"s": "flag", "n": "", "q": 3, "pr": 2, "p": []}
+state["marks"][seat["key"]] = {"s": "flag", "n": "cracked", "q": 1, "tc": True, "p": []}
 c.post("/makeready/api/save", json={"state": state})
 miss = c.post("/makeready/api/complete", json={"job": job}).get_json()["missing"]
-assert [m["what"] for m in miss] == ["Needs a photo: " + blind["label"]], miss
-state["marks"][blind["key"]]["p"] = [photo()]
-state["custom"] = {secs[0]["id"]: [{"id": "x1", "task": "Replace cracked threshold", "trade": CL.HANDY, "q": 1, "p": [photo()]}]}
+assert sorted(m["what"] for m in miss) == sorted(["Needs a note or photo: " + blind["label"],
+                                                  "Tenant charge needs a photo: " + seat["label"]]), miss
+state["marks"][blind["key"]]["n"] = "bent slats"          # a note alone is enough for a normal flag
+state["marks"][seat["key"]]["p"] = [photo()]              # tenant charge needs the photo
+state["custom"] = {secs[0]["id"]: [{"id": "x1", "task": "Replace cracked threshold", "trade": CL.HANDY, "q": 1, "p": []}]}
 c.post("/makeready/api/save", json={"state": state})
 r = c.post("/makeready/api/complete", json={"job": job, "by": "Katie"})
 assert r.status_code == 200, r.get_json()
@@ -96,18 +103,29 @@ for by in ("room", "trade"):
     r = c.post("/makeready/generate", json={"job": job, "by": by})
     assert r.status_code == 200, r.get_json()
     j = r.get_json()
-    assert j["tc"] == 1 and j["added"] == 2 and j["lines"] == 5, j
+    assert j["tc"] == 1 and j["added"] == 2 and j["lines"] == 5 and j["standard"] == 2, j
     d = c.get("/makeready/" + j["url"])
     assert d.status_code == 200 and len(d.data) > 5000
 
 st = c.get("/makeready/api/load/" + job).get_json()["state"]
-spec, n = sow.build_spec(st, os.path.join(os.environ["MAKEREADY_DIR"], job, "photos"), {}, by="room")
-names = [s["name"] for s in spec["sections"]]
-assert names[0].startswith("D&S Turn Standard") and names[-1].startswith("Added After Original Scope"), names
-items = [i for s in spec["sections"] for ss in s["subsections"] for i in ss["items"]]
-b = next(i for i in items if i["task"].startswith("Install new 2"))
-assert "(Qty 3)" in b["task"] and b["priority"] == 2 and "Katie" in b["done"]
-assert next(i for i in items if i["task"].startswith("Replace toilet seat"))["tc"]
+pdir = os.path.join(os.environ["MAKEREADY_DIR"], job, "photos")
+doc, n = sow.build_doc(st, pdir, {}, by="room")
+names = [s["name"] for s in doc["sections"]]
+assert names[0] == "Every Turn" and names[-1] == "Added After Original Scope", names
+rows = [r for s in doc["sections"] for g in s["groups"] for r in g["rows"]]
+b = next(r for r in rows if r["task"].startswith("Install new 2"))
+assert b["qty"] == 3 and b["priority"] == 2 and "Katie" in b["done"]
+assert next(r for r in rows if r["task"].startswith("Replace toilet seat"))["tc"]
+assert not any("Rekey" in r["task"] for r in rows)
+# by trade: the same fix in several rooms combines into one line with the rooms listed
+st2 = dict(st, custom={})
+covers = [i for s in st["sections"] for i in s["items"] if i["label"].startswith("Every outlet & switch")]
+for i, it in enumerate(covers[:2]):
+    st2["marks"] = dict(st2["marks"]); st2["marks"][it["key"]] = {"s": "flag", "n": "", "q": i + 1}
+doc, n = sow.build_doc(st2, pdir, {}, by="trade")
+elec = next(s for s in doc["sections"] if s["name"] == CL.ELEC)
+cov = next(r for g in elec["groups"] for r in g["rows"] if r["task"].startswith("Replace missing/cracked cover plates"))
+assert cov["qty"] == 3 and " x1" in cov["where"] and " x2" in cov["where"], cov
 assert c.get("/makeready/api/list").get_json()["inspections"][0]["completed"]
 
 # reopen clears the stamp

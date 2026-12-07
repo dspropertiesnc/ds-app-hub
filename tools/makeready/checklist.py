@@ -40,8 +40,6 @@ PEST = "Pest & Odor"
 EXT = "Exterior & Grounds"
 TRADES = [CLEAN, PAINT, PLUMB, ELEC, HVAC, APPL, FLOOR, LOCKS, WIN, HANDY, PEST, EXT]
 
-# Policy switches (John's calls; flip here, not in the code below)
-FLEA_TREAT_EVERY_PET_TENANT = True   # pets in the last tenancy -> flea treatment goes on every scope
 
 # --------------------------------------------------------------------------
 # Setup questions
@@ -61,7 +59,8 @@ PROFILE = [
     {"key": "laundry",       "label": "Washer / dryer hookups",     "type": "bool", "default": True},
     {"key": "carpet",        "label": "Carpet anywhere in the unit", "type": "bool", "default": True},
     {"key": "garage",        "label": "Garage",                     "type": "bool", "default": False},
-    {"key": "garage_doors",  "label": "Garage overhead doors",      "type": "count", "min": 0, "max": 3, "default": 1, "dep": "garage"},
+    {"key": "garage_cars",   "label": "Garage size (cars)",         "type": "count", "min": 1, "max": 4, "default": 1, "dep": "garage"},
+    {"key": "garage_doors",  "label": "Garage overhead doors",      "type": "count", "min": 1, "max": 3, "default": 1, "dep": "garage"},
     {"key": "basement",      "label": "Unfinished basement",        "type": "bool", "default": False},
     {"key": "crawlspace",    "label": "Crawlspace",                 "type": "bool", "default": True},
     {"key": "utility",       "label": "Outside utility / storage room", "type": "bool", "default": False},
@@ -69,7 +68,6 @@ PROFILE = [
     {"key": "shed",          "label": "Shed / outbuilding",         "type": "bool", "default": False},
     {"key": "fence",         "label": "Fence and gates",            "type": "bool", "default": False},
     {"key": "paint_on_file", "label": "Exact wall paint (color + sheen) on file", "type": "bool", "default": False},
-    {"key": "pets_prior",    "label": "Last tenant had pets",       "type": "bool", "default": False},
 ]
 PROFILE_DEFAULTS = {p["key"]: p["default"] for p in PROFILE}
 
@@ -91,14 +89,14 @@ def _room_basics(trade_default=HANDY, windows=True, stop=True):
           "If there's a fan: pull every chain or use the wall control. No wobble, no noise, light kit works. N/A if no fan.",
           "Repair or replace ceiling fan (balance, switch, light kit) so it runs all speeds quietly.", ELEC),
         I("Every outlet & switch works and has a cover plate",
-          "Plug a tester or phone charger into each outlet. Every outlet and switch needs an uncracked cover.",
+          "Plug a tester or phone charger into each outlet and flip every switch. Every outlet and switch needs an uncracked cover. Count how many need work.",
           "Replace missing/cracked cover plates and repair non-working outlets or switches.", ELEC),
         I("Walls: nails, screws & anchors removed, holes patched",
           "Scan every wall. Anything hanging, any anchor, any hole bigger than a pin gets flagged.",
           "Remove all nails/screws/anchors; patch, sand flush and prime.", PAINT),
         I("Walls & ceiling paint clean, no stains or scuffs",
           "Look for scuffs, crayon, water stains on the ceiling, and patches that don't blend.",
-          "Paint walls/ceiling per D&S paint rule (touch up only with exact paint on file; otherwise repaint wall corner to corner).", PAINT),
+          "{paint}", PAINT),
         I("No water stains on ceiling or under windows",
           "Brown rings on the ceiling or bubbling under a window sill mean a leak. Photo it even if it's old.",
           "Investigate source of water staining and repair; then seal stain and paint.", PLUMB),
@@ -114,12 +112,12 @@ def _room_basics(trade_default=HANDY, windows=True, stop=True):
             I("Every window has a working blind or curtain rod",
               "Count the windows. Raise and lower each blind. Bent slats, missing wands, broken cords or no covering at all get flagged.",
               "Install new 2\" vinyl mini blind (or curtain rod) on each window missing a working covering.", WIN),
-            I("Every window opens, stays open, and locks",
-              "Open each one all the way. It should stay up on its own and the latch should lock.",
-              "Repair windows that stick, won't stay open, or won't lock (balances, sash locks).", WIN),
-            I("Every window has a screen with no tears",
-              "Screens on every operable window, no holes or bent frames.",
-              "Replace/re-screen missing or torn window screens.", WIN),
+            I("Every window opens, stays open, and latches",
+              "Open each one all the way. It should slide without forcing, stay up on its own, and the latch should lock.",
+              "Repair windows that stick, won't stay open, or won't latch (balances, sash locks).", WIN),
+            I("Window screens (where there are screens) not torn or bent",
+              "Screens aren't required, but any that are there can't be torn, loose or bent. N/A if no screens.",
+              "Re-screen or replace torn/bent window screens.", WIN),
             I("Window glass intact, no fogged double panes",
               "Cracked panes or cloudy glass between panes (broken seal).",
               "Replace cracked or fogged glass.", WIN),
@@ -153,15 +151,12 @@ def _ext_door(name):
         I("Deadbolt throws fully with the door closed",
           "Turn it with the door shut. The bolt should go all the way into the frame without forcing.",
           "Adjust strike plate/door so deadbolt throws fully.", LOCKS),
-        I("Keys: 2 for tenant + 2 for office, tested in this door",
-          "Test every key you're handing over in this lock. Count them.",
-          "Cut and test keys so there are 2 tenant + 2 office keys for this door.", LOCKS),
+        I("Working key for this door, tested in the lock",
+          "At least one key that works this door (knob and deadbolt). Copies for tenants get cut at move-in.",
+          "Cut and test a working key for this door.", LOCKS),
         I("Weatherstripping & door sweep seal (no daylight)",
           "Close the door and look for daylight around the edges and under it.",
           "Replace weatherstripping and/or door sweep.", LOCKS),
-        I("Peephole present (front door)",
-          "Solid front doors need a viewer. N/A for back doors or doors with glass.",
-          "Install door viewer (peephole).", LOCKS),
         I("Door & frame paint/finish both sides",
           "Peeling, kick marks, bare wood, rot at the bottom of the frame.",
           "Scrape, repair and paint exterior door and frame (both sides).", PAINT),
@@ -176,9 +171,9 @@ SECTIONS = [
     # ---------------- INTERIOR ----------------
     {"id": "front_door", "zone": "Interior", "name": "Front Door", "overview": True,
      "items": _ext_door("Front Door") + [
-         I("Mailbox key works (if the unit has a locking mailbox)",
+         I("Working mailbox key (if the unit has a locking mailbox)",
            "Test it in the mailbox. N/A if there's no locking mailbox.",
-           "Obtain/replace mailbox key or lock so 2 working keys are available.", LOCKS),
+           "Obtain a working mailbox key or replace the mailbox lock.", LOCKS),
      ]},
 
     {"id": "back_door", "zone": "Interior", "name": "Back / Side Door", "when": "back_door", "overview": True,
@@ -214,6 +209,9 @@ SECTIONS = [
          I("Cabinet shelves & sink base solid, no water damage",
            "Press on each shelf. Check the sink base floor for swelling or soft spots.",
            "Repair/replace water-damaged sink base or broken shelves.", HANDY),
+         I("Countertop GFCI outlets trip and reset",
+           "Press TEST then RESET on each counter GFCI. If it won't trip or reset, flag it.",
+           "Replace kitchen GFCI outlet(s).", ELEC),
          I("Countertop undamaged; caulk at backsplash intact",
            "Burns, deep cuts, lifting laminate, open seams; caulk line along the backsplash.",
            "Repair countertop damage and re-caulk backsplash.", HANDY),
@@ -222,8 +220,6 @@ SECTIONS = [
     {"id": "range", "zone": "Interior", "name": "Kitchen: Range & Vent Hood", "overview": False, "items": [
         I("All burners work", "Turn each one on. Gas lights evenly, electric glows.", "Repair/replace non-working burner(s) or igniter.", APPL),
         I("Oven heats (set to 350 at the start of the walk)", "Should be hot when you get here.", "Repair oven so it heats (element/igniter/thermostat).", APPL),
-        I("Anti-tip bracket installed", "Grab the back of the range and tip gently forward. It should catch. Tip-overs injure kids.",
-          "Install range anti-tip bracket.", APPL),
         I("Vent hood / microwave: fan all speeds & light work", "Run every speed, turn the light on, check the filter.",
           "Repair vent hood/microwave; replace grease filter.", APPL),
         I("Racks, knobs, drip pans present and not rusted", "Right number of racks, every knob there.",
@@ -256,9 +252,10 @@ SECTIONS = [
     {"id": "kitchen_plumb", "zone": "Interior", "name": "Kitchen: Sink & Plumbing", "overview": False, "items": [
         I("Faucet: hot & cold work, no drips, good flow", "Run both, then shut off. Watch the spout and the base. Weak flow = clogged aerator.",
           "Repair/replace kitchen faucet or cartridge; clean aerator.", PLUMB),
-        I("No leaks under the sink (dry paper towel test)", "Run water for a minute, then wipe every joint and supply line with a dry paper towel.",
-          "Repair leak under kitchen sink.", PLUMB),
-        I("Sink drains quickly; strainers & stopper present", "Fill and drain. Basket strainers present.", "Clear slow drain; replace strainers/stopper.", PLUMB),
+        I("Fill test: sink 25-50% full drains quickly with no leaks underneath",
+          "Stopper in, fill each bowl 25-50% full, pull the stopper. Watch it drain, and while it drains check under the sink with a flashlight and a dry paper towel on every joint.",
+          "Repair leak under kitchen sink and/or clear slow drain.", PLUMB),
+        I("Strainers & stopper present", "Basket strainers in each bowl, stopper holds water.", "Replace sink strainers/stopper.", PLUMB),
         I("Sink caulk intact", "Bead around the rim: cracked, moldy or missing?", "Remove old caulk and re-caulk sink.", PLUMB),
     ]},
 
@@ -266,13 +263,14 @@ SECTIONS = [
      "items": _room_basics(stop=False) + [
          I("Toilet flushes, refills and stops (no running)", "Flush it and listen. Running or slow refill means flapper or fill valve.",
            "Replace toilet flapper and/or fill valve.", PLUMB),
-         I("Toilet solid on the floor (no rocking)", "Grab the bowl and rock it. Movement means a bad wax ring and possible floor rot.",
+         I("Toilet anchored: no rocking or looseness", "Grab the bowl and rock it side to side and front to back. Any movement means loose bolts or a bad wax ring, and possible floor rot.",
            "Pull toilet, replace wax ring and closet bolts, reset; check subfloor.", PLUMB),
          I("Toilet seat & lid present, tight, not cracked", "Seat shouldn't slide.", "Replace toilet seat.", PLUMB),
-         I("Sink: hot & cold, no drips, drains, stopper works", "Run both, fill and drain.", "Repair bath faucet/drain/stopper.", PLUMB),
-         I("No leaks under the sink (dry paper towel test)", "Run water, wipe the trap and supply lines with a dry paper towel.",
-           "Repair leak under bathroom sink.", PLUMB),
-         I("Tub/shower: hot & cold, drains, no drips", "Run it. Hot within a minute; no standing water after.",
+         I("Sink faucet: hot & cold work, no drips; stopper works", "Run both, then shut off and watch for drips.", "Repair bath faucet/stopper.", PLUMB),
+         I("Fill test: sink 25-50% full drains quickly with no leaks underneath",
+           "Stopper in, fill 25-50%, pull the stopper. Watch it drain and check the trap and supply lines underneath with a flashlight and a dry paper towel.",
+           "Repair leak under bathroom sink and/or clear slow drain.", PLUMB),
+         I("Tub/shower: hot & cold, drains quickly, no drips", "Run it 1-2 minutes. Hot within a minute; no standing water; no drip after shut-off.",
            "Repair tub/shower valve, drain or drip.", PLUMB),
          I("Shower head & diverter work", "Even spray, diverter sends all water up.", "Replace shower head/diverter.", PLUMB),
          I("Tub/shower caulk & grout intact (no mold)", "Moldy or split caulk is replaced, never covered over. Missing grout lets water in the wall.",
@@ -295,11 +293,8 @@ SECTIONS = [
 
     {"id": "halls", "zone": "Interior", "name": "Hallways, Stairs & Closets", "overview": True,
      "items": _room_basics(windows=False, stop=False) + [
-         I("Smoke detector in the hall outside the bedrooms",
-           "Required outside each sleeping area. Test it and check the date.",
-           "Install/replace smoke detector (10-year sealed battery) in hall outside bedrooms.", ELEC),
-         I("Handrail secure on any stair with 4+ risers (N/A if no stairs)",
-           "Grab it and pull. No wobble. Missing rail on 4 or more steps is a code issue.",
+         I("Handrail secure on any stair with more than 3 risers (N/A if none)",
+           "Grab it and pull. No wobble. Any stair with more than 3 risers needs a rail, inside or out.",
            "Install or re-secure stair handrail.", HANDY),
          I("Every hall, linen & pantry door works and has a stop",
            "The doors not covered in a room section. Open and close each one.",
@@ -319,7 +314,7 @@ SECTIONS = [
 
     {"id": "safety", "zone": "Interior", "name": "Smoke & CO Detectors (every level)", "per_level": True, "overview": False, "items": [
         I("Smoke detector on {level}, tests, under 10 years old",
-          "Every level needs one (in addition to bedrooms). Press test, check the date on the back.",
+          "Every level needs one in addition to the bedrooms. The one in the hall outside the bedrooms counts for its level. Press test, check the date on the back.",
           "Install/replace smoke detector (10-year sealed battery) on {level}.", ELEC),
         I("CO detector on {level}, tests, under 7 years old",
           "D&S rule: CO detector on every level. Press test, check the date.",
@@ -329,8 +324,11 @@ SECTIONS = [
     {"id": "systems", "zone": "Interior", "name": "Electrical Panel, Extinguisher & Leaks", "overview": False, "items": [
         I("Fire extinguisher in the kitchen, gauge in the green", "Mounted or under the sink, needle in the green, pin in.",
           "Supply new fire extinguisher (kitchen).", HANDY),
-        I("Electrical panel: cover on, no open slots, breakers labeled", "Open the door only. Any missing knockout or unlabeled breaker gets flagged.",
-          "Install blank fillers in open panel slots; label breakers.", ELEC),
+        I("Electrical panel: cover on, every open breaker slot blanked off", "Open the panel door only. Any open slot or missing knockout gets flagged.",
+          "Install blank fillers in all open breaker slots.", ELEC),
+        I("Every plumbing fixture run; no active leaks or drips anywhere",
+          "Run every faucet, tub, shower and toilet in the unit. Then with everything off, look for drips and check the ceilings under bathrooms.",
+          "Locate and repair active leak/drip (location in note).", PLUMB),
         I("Hidden leak test: meter leak indicator still with all fixtures off",
           "Shut every faucet and make sure toilets aren't running. Watch the meter's small triangle/dial for 2 minutes. Any movement = hidden leak.",
           "Locate and repair hidden water leak (meter moving with all fixtures off).", PLUMB),
@@ -352,9 +350,7 @@ SECTIONS = [
 
     {"id": "water_heater", "zone": "Interior", "name": "Water Heater", "overview": True, "items": [
         I("No leaks at connections or base; no rust streaks", "Top connections, base, and the floor around it.", "Repair water heater leak / evaluate for replacement.", PLUMB),
-        I("Relief valve has a discharge pipe to within 6\" of the floor", "A pipe off the side valve running down. Missing = flag.",
-          "Install T&P relief valve discharge pipe.", PLUMB),
-        I("Set to 120°F; hot water within a minute at the nearest tap", "Scald risk above 120.", "Adjust water heater to 120°F / repair so it heats.", PLUMB),
+        I("Makes hot water: hot within a minute at the nearest tap", "Run the closest faucet on hot.", "Repair water heater so it heats.", PLUMB),
         I("Drain pan present (if indoors above finished space)", "N/A in a garage or basement on slab.", "Install water heater drain pan.", PLUMB),
     ]},
 
@@ -369,7 +365,7 @@ SECTIONS = [
         I("No pet or smoke odor", "Walk in from outside and smell. Pet urine or smoke = flag.", "Odor treatment (ozone/enzyme) and seal affected surfaces.", PEST),
         I("No signs of fleas, roaches, rodents or wood-destroying insects",
           "Droppings in cabinets, roach casings, flea bites at the ankles, mud tubes in the crawlspace.",
-          "Pest control treatment for the pest noted.", PEST),
+          "Pest control treatment for the pest noted (only when there are signs).", PEST),
     ]},
 
     # ---------------- EXTERIOR ----------------
@@ -378,8 +374,11 @@ SECTIONS = [
           "Service/repair garage overhead door #{n}.", HANDY, "per_garage_door"),
         I("Overhead door #{n} auto-reverses (safety test)", "Lay a 2x4 flat under the door and close it. It must reverse when it touches. Also break the photo-eye beam.",
           "Adjust/repair garage door #{n} auto-reverse and photo eyes.", HANDY, "per_garage_door"),
-        I("2 working remotes for door #{n}; keypad code reset", "Test both remotes. Reset the keypad code and note it in the office file.",
-          "Supply/program 2 garage remotes for door #{n}; reset keypad code.", LOCKS, "per_garage_door"),
+
+        I("1 working remote per car space ({cars} total)", "Test each remote on every door it should open. A 1-car garage needs 1 remote, a 2-car needs 2.",
+          "Supply/program garage remotes so there is 1 per car space ({cars} total).", LOCKS),
+        I("Garage keypad works (N/A if none); code reset", "Reset the code and record it in the office file.",
+          "Repair/replace garage keypad.", LOCKS),
         I("CO detector in the garage", "D&S rule. Test it and check the date.", "Install CO detector in garage.", ELEC),
         I("Garage entry door: latches, self-closes if it has a closer, keyed alike", "Door into the house. Test the lock and keys.",
           "Repair garage entry door; rekey to match.", LOCKS),
@@ -414,8 +413,11 @@ SECTIONS = [
         I("Exterior GFCI outlets work and have covers", "Test and reset; weatherproof covers close.", "Replace exterior GFCI/covers.", ELEC),
         I("Hose bibs work and don't drip", "Turn on and off.", "Repair/replace hose bib.", PLUMB),
         I("House numbers visible from the street", "Can a 911 driver read them at night?", "Install house numbers visible from the street.", EXT),
-        I("Crawlspace dry, no odor, vents & access door secure", "Open the hatch and smell. Standing water or musty = flag.",
-          "Correct crawlspace moisture; secure vents and access door.", EXT, "crawlspace"),
+        I("Crawlspace dry, no odor, access door closes and latches", "Open the hatch and smell. Standing water or musty = flag.",
+          "Correct crawlspace moisture; repair/secure crawlspace access door.", EXT, "crawlspace"),
+        I("No rodent entry: foundation wall, vents and crawlspace door sealed",
+          "Walk the foundation. Look for gaps in the wall, missing or broken vent screens, openings around and inside each vent, and gaps around the crawlspace door. Anything a pencil fits through lets a mouse in.",
+          "Seal foundation openings for rodent exclusion (hardware cloth/vent screens/mortar/door gaps) at locations noted.", PEST, "crawlspace"),
     ]},
 
     {"id": "shed", "zone": "Exterior", "name": "Shed / Outbuilding", "when": "shed", "overview": True, "items": [
@@ -437,34 +439,26 @@ SECTIONS = [
 # Sections that are part of one room for the overview-photo rule (kitchen subs share the kitchen photo).
 
 # --------------------------------------------------------------------------
-# On every scope of work, flagged or not. (task, trade, when)
+# Every turn. contractor=True lines print on the Scope of Work (real work, every
+# time). contractor=False lines are D&S's own tasks: they show in Follow-up only,
+# so a contractor never prices boilerplate. Everything else is checked in the
+# walk and only goes on the scope when it's flagged. (task, trade, when, contractor)
 # --------------------------------------------------------------------------
 STANDARD = [
-    ("Confirm every exterior lock is rekeyed (SmartKey rekeyed on site; non-SmartKey replaced per scope); "
-     "2 tenant + 2 office keys per door.", LOCKS, None),
-    ("Reset all keypad lock and garage keypad codes; record new codes in the office file.", LOCKS, None),
     ("Deep clean entire unit to D&S move-in standard: inside all appliances, cabinets and drawers inside and out, "
      "baseboards, blinds, ceiling fans, light fixtures, window sills and tracks, outlet covers, doors and frames; "
-     "descale tubs, showers, toilets and faucets; floors last.", CLEAN, None),
-    ("Replace HVAC filter (record size and date on the filter).", HVAC, None),
-    ("Replace refrigerator water filter (if equipped).", APPL, "fridge"),
-    ("Clean dryer vent duct from dryer connection to outside hood.", HVAC, "laundry"),
-    ("Test every smoke and CO detector; replace any that fail or are past date (smoke 10 yrs, CO 7 yrs).", ELEC, None),
-    ("Test every GFCI (kitchen, baths, laundry, garage, exterior).", ELEC, None),
-    ("Replace all burned-out bulbs, matching color temperature within each room.", ELEC, None),
-    ("Remove all nails, screws, anchors and hooks; patch, sand flush and prime every hole.", PAINT, None),
-    ("PAINT_RULE", PAINT, None),
-    ("Set water heater to 120°F.", PLUMB, None),
-    ("Professional carpet cleaning (where carpet is not being replaced); keep the receipt.", FLOOR, "carpet"),
-    ("Flea treatment (prior tenant had pets).", PEST, "pets_prior_flea"),
-    ("Remove all trash and belongings, inside and out.", EXT, None),
-    ("Cut, edge and trim lawn; weed beds.", EXT, None),
+     "descale tubs, showers, toilets and faucets; floors last.", CLEAN, None, True),
+    ("Replace HVAC filter (record size and date on the filter).", HVAC, None, True),
+    ("Professional carpet cleaning (where carpet is not being replaced); provide the receipt.", FLOOR, "carpet", True),
+    ("Rekey every exterior lock (SmartKey rekeyed on site during the walk); confirm a working key for each keyed door.", LOCKS, None, False),
+    ("Reset keypad lock and garage keypad codes; record the new codes in the office file.", LOCKS, None, False),
+    ("Replace refrigerator water filter (if equipped).", APPL, "fridge", False),
 ]
 
-PAINT_ON_FILE = ("Touch up walls with the exact paint on file (same color and sheen). If touch-ups flash or look "
+PAINT_ON_FILE = ("Touch up with the exact paint on file (same color and sheen); if the touch-up flashes or looks "
                  "splotchy, repaint the wall corner to corner.")
-PAINT_NO_MATCH = ("No exact paint on file: repaint every patched wall corner to corner (do not spot-touch from a "
-                  "scraping match). Record color and sheen used for the file.")
+PAINT_NO_MATCH = ("Repaint affected walls corner to corner (no exact paint on file; don't spot-touch from a "
+                  "scraping match). Record the color and sheen used.")
 
 
 def _slug(s):
@@ -495,7 +489,10 @@ def _expand_items(sec_id, items, p):
         elif when and not p.get(when, PROFILE_DEFAULTS.get(when)):
             continue
         for r in reps:
-            sub = (lambda s: s.replace("{n}", str(r))) if r else (lambda s: s)
+            def sub(t, r=r):
+                t = t.replace("{paint}", PAINT_ON_FILE if p.get("paint_on_file") else PAINT_NO_MATCH)
+                t = t.replace("{cars}", str(p.get("garage_cars") or 1))
+                return t.replace("{n}", str(r)) if r else t
             label = sub(it["label"])
             key = "%s:%s" % (sec_id, _slug(label))
             assert key not in seen, key
@@ -533,19 +530,17 @@ def build(profile=None):
     return [s for s in out if s["items"]]
 
 
-def standard_lines(profile=None):
-    """The lines that go on every scope of work for this property: [(task, trade)]."""
+def standard_lines(profile=None, contractor=None):
+    """Every-turn lines for this property: [(task, trade, contractor)].
+    contractor=True/False filters to the contractor lines or D&S's own tasks."""
     p = _prof(profile)
     out = []
-    for task, trade, when in STANDARD:
-        if when == "pets_prior_flea":
-            if not (FLEA_TREAT_EVERY_PET_TENANT and p.get("pets_prior")):
-                continue
-        elif when and not p.get(when):
+    for task, trade, when, is_con in STANDARD:
+        if when and not p.get(when):
             continue
-        if task == "PAINT_RULE":
-            task = PAINT_ON_FILE if p.get("paint_on_file") else PAINT_NO_MATCH
-        out.append((task, trade))
+        if contractor is not None and is_con != contractor:
+            continue
+        out.append((task, trade, is_con))
     return out
 
 

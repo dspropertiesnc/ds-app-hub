@@ -183,13 +183,13 @@
 
   <div class="card">
     <h3>What does this property have?</h3>
-    <p class="sh">These answers decide what you're asked to check, including a smoke and CO detector on every level, a detector in every bedroom, and remotes for every garage door. Get them right.</p>
+    <p class="sh">These answers decide what you're asked to check, including a smoke and CO detector on every level, a detector in every bedroom, and a garage remote for every car space. Get them right.</p>
     <div id="profilerows"></div>
   </div>
 
   <button class="btn" id="startbtn">Start the walkthrough</button>
   <button class="btn ghost" id="setupback">Back</button>
-  <div class="tip"><b>Before you start:</b> turn the oven on to 350&deg;, start the dishwasher, and set the thermostat to cool so it's had 10+ minutes when you reach those items. Bring a thermometer, an outlet tester and a key blank for the SmartKey rekey.</div>
+  <div class="tip"><b>Before you start:</b> turn the oven on to 350&deg;, start the dishwasher, and set the thermostat to cool so it's had 10+ minutes when you reach those items. Bring a thermometer, an outlet tester and the SmartKey rekey tool.</div>
 </section>
 
 <!-- ============ WALKTHROUGH ============ -->
@@ -516,13 +516,13 @@ function itemEl(it){
     const w=document.createElement('div'); w.className='detail';
     w.innerHTML='<div class="fix"><b>Goes on the scope as</b>'+esc(it.fix)+'</div>';
     const ta=document.createElement('textarea'); ta.style.marginTop='8px';
-    ta.placeholder='Required: what is wrong and exactly where. e.g. "2 of 3 blinds bent, both on the front window"';
+    ta.placeholder='What is wrong and exactly where, e.g. "2 of 3 blinds bent, both on the front window". A note or a photo is required.';
     ta.value=m.n||''; ta.addEventListener('input',()=>{ m.n=ta.value; save(); });
     ta.addEventListener('blur',()=>renderJumpOnly());
     w.appendChild(ta);
     w.appendChild(qtyEl(m));
     w.appendChild(tagsEl(m,renderWalk));
-    if(!(m.p||[]).length) { const r=document.createElement('div'); r.className='req'; r.textContent='Photo required'; w.appendChild(r); }
+    if(m.tc && !(m.p||[]).length) { const r=document.createElement('div'); r.className='req'; r.textContent='Tenant charge: photo required (deposit evidence)'; w.appendChild(r); }
     m.p=m.p||[]; w.appendChild(photoBox(m.p,it.key,renderWalk));
     d.appendChild(w);
   }
@@ -538,7 +538,7 @@ function customEl(s,c,i){
   const ta=document.createElement('textarea'); ta.style.marginTop='6px'; ta.placeholder='What needs to be done, e.g. "Replace cracked threshold at front door"';
   ta.value=c.task||''; ta.addEventListener('input',()=>{ c.task=ta.value; save(); }); d.appendChild(ta);
   d.appendChild(tradeSel(c)); d.appendChild(qtyEl(c)); d.appendChild(tagsEl(c,renderWalk));
-  c.p=c.p||[]; if(!c.p.length){ const r=document.createElement('div'); r.className='req'; r.textContent='Photo required'; d.appendChild(r); }
+  c.p=c.p||[]; if(c.tc&&!c.p.length){ const r=document.createElement('div'); r.className='req'; r.textContent='Tenant charge: photo required (deposit evidence)'; d.appendChild(r); }
   d.appendChild(photoBox(c.p,'c_'+c.id,renderWalk));
   const rm=document.createElement('button'); rm.type='button'; rm.className='clearbtn'; rm.style.marginTop='10px'; rm.textContent='Remove this item';
   rm.onclick=()=>{ if(confirm('Remove this added item?')){ state.custom[s.id].splice(i,1); save(); renderWalk(); } };
@@ -558,17 +558,18 @@ function missingList(){
     if(sec.overview && !(state.overview[sec.id]||[]).length) out.push({sec:si,room:sec.name,what:'Room photo'});
     sec.items.forEach(it=>{ const m=state.marks[it.key]||{};
       if(!m.s) out.push({sec:si,room:sec.name,what:'Not checked: '+it.label});
-      else if(m.s==='flag'){ if(!(m.n||'').trim()) out.push({sec:si,room:sec.name,what:'Needs a note: '+it.label});
-                            if(!(m.p||[]).length) out.push({sec:si,room:sec.name,what:'Needs a photo: '+it.label}); } });
+      else if(m.s==='flag'){ const note=!!(m.n||'').trim(), pic=!!(m.p||[]).length;
+        if(m.tc&&!pic) out.push({sec:si,room:sec.name,what:'Tenant charge needs a photo: '+it.label});
+        else if(!note&&!pic) out.push({sec:si,room:sec.name,what:'Needs a note or photo: '+it.label}); } });
     (state.custom[sec.id]||[]).forEach(c=>{ if(!(c.task||'').trim()) out.push({sec:si,room:sec.name,what:'Added item has no description'});
-      else if(!(c.p||[]).length) out.push({sec:si,room:sec.name,what:'Needs a photo: '+c.task.slice(0,60)}); });
+      else if(c.tc&&!(c.p||[]).length) out.push({sec:si,room:sec.name,what:'Tenant charge needs a photo: '+c.task.slice(0,60)}); });
   });
   return out;
 }
 function openFinish(){ show('finish'); $('extranotes').value=state.extra||''; renderFinish(); }
 function renderFinish(list){
   const miss=list||missingList(); const box=$('missbox');
-  if(!miss.length){ box.innerHTML='<div class="stamp">Everything is checked, every flag has a note and photo, and every room has a photo. Ready to complete.</div>'; $('completebtn').disabled=false; return; }
+  if(!miss.length){ box.innerHTML='<div class="stamp">Everything is checked, every flag has a note or photo, and every room has a photo. Ready to complete.</div>'; $('completebtn').disabled=false; return; }
   $('completebtn').disabled=true;
   let h='<div class="miss"><b style="font-size:13.5px">'+miss.length+' thing'+(miss.length>1?'s':'')+' left before you can complete it</b>';
   miss.slice(0,80).forEach((m,i)=>{ h+='<div class="mrow"><span><b>'+esc(m.room)+':</b> '+esc(m.what)+'</span><button data-sec="'+m.sec+'">Go</button></div>'; });

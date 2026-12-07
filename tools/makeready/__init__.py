@@ -20,7 +20,7 @@ from PIL import Image, ImageOps
 from .. import mailer
 from . import checklist as CL
 from . import sow
-from ..punchlist import builder as B
+from . import sow_doc
 
 bp = Blueprint("makeready", __name__, url_prefix="/makeready", template_folder="templates")
 
@@ -99,7 +99,7 @@ def sections():
     prof = data.get("profile") or {}
     secs = CL.build(prof)
     return jsonify({"sections": secs, "total": CL.total_items(secs),
-                    "standard": [t for t, _ in CL.standard_lines(prof)]})
+                    "standard": [t for t, _, con in CL.standard_lines(prof) if con]})
 
 
 # --------------------------------------------------------------------------
@@ -346,9 +346,9 @@ def generate():
         return jsonify({"error": "Inspection not found. Save it first."}), 404
     if not st.get("completedAt"):
         return jsonify({"error": "Mark the inspection complete first."}), 400
-    spec, n = sow.build_spec(st, _pdir(job), _photo_meta(job), by=by)
+    doc, n = sow.build_doc(st, _pdir(job), _photo_meta(job), by=by)
     out = os.path.join(_jdir(job), _doc_name(st, by))
-    B.build(spec, out, photo_dir=_pdir(job), logo_path=LOGO)
+    sow_doc.build(doc, out, logo_path=LOGO)
     return jsonify({"job": job, "by": by, "url": "download/%s/%s" % (job, by), **n})
 
 

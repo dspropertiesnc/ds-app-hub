@@ -89,12 +89,14 @@ Add item.
 - `checklist.py` — **the standard. Edit this file to change it.** Every item has a `hint`
   (how to check it), a `fix` (the exact scope line printed when flagged) and a `trade`.
   Detectors are generated per level/bedroom/garage and remotes per garage door from the setup
-  answers. `STANDARD` holds the lines that go on every scope (rekey, deep clean, filters,
-  detector/GFCI testing, paint rule...). Item keys are `section:label-slug`, so reordering or
-  adding items never scrambles a saved inspection.
-- A flag needs a note, a quantity and a photo; it can be tagged `*` strongly recommended,
-  `**` required (red) and **TENANT CHARGE** (priced separately for deposit deductions). Every
-  room needs a wide photo. Photos carry the time they were taken (EXIF, else the phone's file
+  answers. `STANDARD` holds the every-turn lines: `contractor=True` ones (deep clean, HVAC
+  filter, carpet cleaning) print on the scope; the rest (rekey, keypad codes, fridge filter)
+  are D&S tasks shown only in Follow-up, so contractors never price boilerplate. The paint
+  rule is the paint item's fix text, chosen by "exact paint on file". Item keys are
+  `section:label-slug`, so reordering or adding items never scrambles a saved inspection.
+- A flag needs a note or a photo (a TENANT CHARGE flag needs a photo) plus a quantity; it can
+  be tagged `*` strongly recommended, `**` required (red) and **TENANT CHARGE** (priced
+  separately for deposit deductions). Every room needs a wide photo. Photos carry the time they were taken (EXIF, else the phone's file
   time, else upload time).
 - Inspections live on the persistent disk (`/var/data/makeready/<job>/state.json` + photos),
   never auto-deleted. Anyone can open one from the list. After completion: items found later
@@ -102,7 +104,9 @@ Add item.
   lines off one at a time (`/api/check`, stamped with who/when) so two people can work the list
   at once, and done lines print ☑ on a regenerated scope.
 - `sow.py` — builds the Scope of Work deterministically (no AI), by room (D&S format) or by
-  trade, using the shared punchlist builder. Tests: `python -m tools.makeready.test_makeready`.
+  trade (the same task in several rooms combines into one line with a per-room breakdown).
+  `sow_doc.py` renders it: black-and-gold header, info strip, legend, item tables with Qty
+  and Price columns, photos per section, bid summary and contractor sign-off, page numbers. Tests: `python -m tools.makeready.test_makeready`.
 - Same email buttons as the punchlist tool (info@, admin@, john@, alina@, plus a custom
   address), sent from `PUNCHLIST_FROM`.
 - Progress autosaves to the phone after every tap and photos upload one at a time, so the

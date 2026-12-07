@@ -4,6 +4,10 @@ Deterministic on purpose: every task line comes from the checklist's `fix`
 text (or the inspector's own words for an item they added), so two people
 walking the same unit get the same document. No AI rewriting.
 
+Only real work reaches the contractor: flagged items, items the inspector
+added, and the few every-turn lines marked contractor=True in checklist.py.
+D&S's own every-turn tasks (rekey, keypad codes...) show in Follow-up only.
+
 Markers on each line:
   *              strongly recommended
   **             required (red)
@@ -46,6 +50,8 @@ def fmt_date(iso):
 
 # --------------------------------------------------------------------------
 # Completeness: what still blocks "Mark inspection complete"
+#   every item answered; every flag has a note or a photo; tenant-charge flags
+#   need a photo (deposit evidence); every room has a wide photo.
 # --------------------------------------------------------------------------
 def missing(state):
     out = []
@@ -58,18 +64,19 @@ def missing(state):
         for it in sec.get("items", []):
             m = marks.get(it["key"]) or {}
             s = m.get("s")
+            has_note, has_photo = bool((m.get("n") or "").strip()), bool(m.get("p") or [])
             if s not in ("ok", "flag", "na"):
                 out.append({"sec": si, "room": sec["name"], "what": "Not checked: " + it["label"]})
             elif s == "flag":
-                if not (m.get("n") or "").strip():
-                    out.append({"sec": si, "room": sec["name"], "what": "Needs a note: " + it["label"]})
-                if not (m.get("p") or []):
-                    out.append({"sec": si, "room": sec["name"], "what": "Needs a photo: " + it["label"]})
+                if m.get("tc") and not has_photo:
+                    out.append({"sec": si, "room": sec["name"], "what": "Tenant charge needs a photo: " + it["label"]})
+                elif not (has_note or has_photo):
+                    out.append({"sec": si, "room": sec["name"], "what": "Needs a note or photo: " + it["label"]})
         for c in custom.get(sec["id"], []) or []:
             if not (c.get("task") or "").strip():
                 out.append({"sec": si, "room": sec["name"], "what": "Added item has no description"})
-            elif not (c.get("p") or []):
-                out.append({"sec": si, "room": sec["name"], "what": "Needs a photo: " + c["task"][:60]})
+            elif c.get("tc") and not (c.get("p") or []):
+                out.append({"sec": si, "room": sec["name"], "what": "Tenant charge needs a photo: " + c["task"][:60]})
     return out
 
 
@@ -91,7 +98,7 @@ def _line(task, m, trade, zone, room, photos, added=None, lid=""):
 
 
 def lines(state):
-    """-> (standard [(task, trade)], walk_lines [..], addenda_lines [..])"""
+    """-> (standard [{id, task, trade, contractor}], walk_lines [..], addenda_lines [..])"""
     marks = state.get("marks") or {}
     custom = state.get("custom") or {}
     walk = []
@@ -111,33 +118,27 @@ def lines(state):
             zone = "Exterior" if a.get("zone") == "Exterior" else "Interior"
             adds.append(_line(a["task"], a, a.get("trade"), zone, a.get("room") or "General", a.get("p"),
                               added={"at": a.get("addedAt"), "by": a.get("by") or ""}, lid="a:%s" % a.get("id")))
-    std = [{"id": "std:" + CL._slug(t[:60]), "task": t, "trade": tr} for t, tr in CL.standard_lines(state.get("profile"))]
+    std = [{"id": "std:" + CL._slug(t[:60]), "task": t, "trade": tr, "contractor": con}
+           for t, tr, con in CL.standard_lines(state.get("profile"))]
     return std, walk, adds
 
 
-# --------------------------------------------------------------------------
-# Document spec for the shared builder
-# --------------------------------------------------------------------------
 def _done_label(d):
     if not d:
-        return False
-    return "%s%s" % (fmt_date(d.get("at")), (" by " + d["by"]) if d.get("by") else "")
+        return ""
+    return "Done %s%s" % (fmt_date(d.get("at")), (" by " + d["by"]) if d.get("by") else "")
 
 
-def _item(l, done, with_room=False):
-    task = l["task"].rstrip(".")
-    if with_room:
-        task = "%s: %s" % (l["room"], task)
-    if l["qty"] > 1:
-        task += " (Qty %d)" % l["qty"]
-    return {"task": task + ".", "note": l["note"] or None, "priority": l["priority"], "tc": l["tc"],
-            "done": _done_label(done.get(l["id"]))}
+def _row(l, done, where=None):
+    task = l["task"].rstrip(".") + "."
+    return {"task": task, "note": l.get("note") or "", "qty": l.get("qty", 1), "priority": l.get("priority", 0),
+            "tc": l.get("tc", False), "done": _done_label(done.get(l["id"])), "where": where}
 
 
 def _caption(photo_meta, pid, label):
     meta = photo_meta.get(pid) or {}
     ts = fmt_ts(meta.get("taken") or meta.get("uploaded"))
-    return "%s%s" % (label, ("\nTaken " + ts) if ts else "")
+    return label, ("Taken " + ts) if ts else ""
 
 
 def _photos_for(ls, photo_dir, photo_meta):
@@ -146,8 +147,14 @@ def _photos_for(ls, photo_dir, photo_meta):
         for pid in l["photos"][:6]:
             path = os.path.join(photo_dir, pid + ".jpg")
             if os.path.exists(path):
-                out.append((path, _caption(photo_meta, pid, "%s: %s" % (l["room"], l["task"][:70]))))
+                out.append((path,) + _caption(photo_meta, pid, "%s: %s" % (l["room"], _short(l["task"].rstrip("."), 70))))
     return out
+
+
+def _short(t, n):
+    if len(t) <= n:
+        return t
+    return t[:n].rsplit(" ", 1)[0].rstrip(",;:(") + "…"
 
 
 def _group(ls, key):
@@ -161,72 +168,89 @@ def _group(ls, key):
     return [(k, groups[k]) for k in order]
 
 
-def build_spec(state, photo_dir, photo_meta, by="room"):
+def _combine(ls, done):
+    """By-trade view: the same task in several rooms becomes one line with a per-room breakdown,
+    e.g. 'Replace cover plates (Qty 5)  Bedroom 1 x2, Bathroom x1, Den x2'."""
+    out, idx = [], {}
+    for l in ls:
+        k = (l["task"], l["priority"], l["tc"])
+        if k not in idx:
+            idx[k] = len(out)
+            out.append([])
+        out[idx[k]].append(l)
+    rows = []
+    for ls_ in out:
+        first = ls_[0]
+        where = ", ".join("%s%s" % (l["room"], (" x%d" % l["qty"]) if len(ls_) > 1 else "") for l in ls_)
+        notes = "; ".join(("%s: %s" % (l["room"], l["note"])) if len(ls_) > 1 else l["note"] for l in ls_ if l["note"])
+        ds = [done.get(l["id"]) for l in ls_]
+        rows.append({"task": first["task"].rstrip(".") + ".", "note": notes, "qty": sum(l["qty"] for l in ls_),
+                     "priority": first["priority"], "tc": first["tc"],
+                     "done": _done_label(ds[0]) if all(ds) else "", "where": where})
+    return rows
+
+
+# --------------------------------------------------------------------------
+# Document model for sow_doc.build()
+# --------------------------------------------------------------------------
+def build_doc(state, photo_dir, photo_meta, by="room"):
     std, walk, adds = lines(state)
+    con_std = [s_ for s_ in std if s_["contractor"]]
     done = state.get("done") or {}
-    I = lambda l, **k: _item(l, done, **k)
-    S = lambda s_: {"task": s_["task"], "note": None, "done": _done_label(done.get(s_["id"]))}
     sections = []
     if by == "trade":
-        trades = [t for t in CL.TRADES if any(s_["trade"] == t for s_ in std) or any(l["trade"] == t for l in walk + adds)]
+        trades = [t for t in CL.TRADES if any(s_["trade"] == t for s_ in con_std) or any(l["trade"] == t for l in walk + adds)]
         for t in trades:
-            subs = []
-            st = [S(s_) for s_ in std if s_["trade"] == t]
+            groups = []
+            st = [_row(s_, done) for s_ in con_std if s_["trade"] == t]
             if st:
-                subs.append({"name": "Every unit (D&S Turn Standard)", "items": st})
+                groups.append({"name": "Every turn", "rows": st})
             tw = [l for l in walk if l["trade"] == t]
-            for room, ls in _group(tw, "room"):
-                subs.append({"name": room, "items": [I(l) for l in ls]})
+            if tw:
+                groups.append({"name": "Repairs", "rows": _combine(tw, done), "where": True})
             ta = [l for l in adds if l["trade"] == t]
             if ta:
-                subs.append({"name": "Added after original scope (separate bid)",
-                             "items": [I(l, with_room=True) for l in ta]})
-            sections.append({"name": t, "subsections": subs, "photos": _photos_for(tw + ta, photo_dir, photo_meta)})
+                groups.append({"name": "Added after original scope (separate bid)", "rows": _combine(ta, done), "where": True})
+            sections.append({"name": t, "groups": groups, "photos": _photos_for(tw + ta, photo_dir, photo_meta)})
     else:
-        sections.append({"name": "D&S Turn Standard (every unit)",
-                         "subsections": [{"name": "Whole unit", "items": [S(s_) for s_ in std]}]})
+        if con_std:
+            sections.append({"name": "Every Turn", "groups": [{"name": "Whole unit", "rows": [_row(s_, done) for s_ in con_std]}]})
         for zone in ("Interior", "Exterior"):
             zl = [l for l in walk if l["zone"] == zone]
             if not zl:
                 continue
             sections.append({"name": zone,
-                             "subsections": [{"name": room, "items": [I(l) for l in ls]} for room, ls in _group(zl, "room")],
+                             "groups": [{"name": room, "rows": [_row(l, done) for l in ls]} for room, ls in _group(zl, "room")],
                              "photos": _photos_for(zl, photo_dir, photo_meta)})
         if adds:
-            subs = []
-            for (at, who), ls in _group([dict(l, _k=(fmt_date(l["added"]["at"]), l["added"]["by"])) for l in adds], "_k"):
-                name = "Added %s" % at + ((" by %s" % who) if who else "")
-                subs.append({"name": name, "items": [I(l, with_room=True) for l in ls]})
-            sections.append({"name": "Added After Original Scope (separate bid)", "subsections": subs,
+            keyed = [dict(l, _k="Added %s%s" % (fmt_date(l["added"]["at"]), (" by %s" % l["added"]["by"]) if l["added"]["by"] else ""))
+                     for l in adds]
+            groups = [{"name": name, "rows": [_row(l, done, where=l["room"]) for l in ls], "where": True}
+                      for name, ls in _group(keyed, "_k")]
+            sections.append({"name": "Added After Original Scope", "note": "Separate bid", "groups": groups,
                              "photos": _photos_for(adds, photo_dir, photo_meta)})
 
-    addr = state.get("address") or "Property"
-    sub = ["Doss & Spaulding Properties"]
-    if state.get("inspector"):
-        sub.append("Inspected by %s" % state["inspector"])
-    if state.get("completedAt"):
-        sub.append("Inspection completed %s" % fmt_ts(state["completedAt"]))
-    sub.append("Generated %s" % fmt_ts(now_iso()))
-    spec = {"title": "%s: Scope of Work" % addr, "subtitle": "  |  ".join(sub), "sections": sections,
-            "instructions": "Price every line. Lines tagged TENANT CHARGE are tenant damage: price each one separately "
-                            "so it can be deducted from the deposit. ** lines (red) are required; * lines are strongly "
-                            "recommended. Anything under \"Added after original scope\" is a separate bid."}
-    if state.get("access"):
-        spec["access"] = state["access"]
-    n = {"lines": len(walk) + len(adds), "standard": len(std), "tc": sum(1 for l in walk + adds if l["tc"]),
-         "added": len(adds), "done": sum(1 for l in std + walk + adds if l["id"] in done),
-         "all": len(std) + len(walk) + len(adds)}
-    return spec, n
+    meta = [("Inspected by", state.get("inspector") or ""),
+            ("Inspection completed", fmt_ts(state.get("completedAt"))),
+            ("Scope generated", fmt_ts(now_iso()))]
+    doc = {"kind": "Scope of Work" + (" by Trade" if by == "trade" else ""),
+           "address": state.get("address") or "Property", "meta": meta, "access": state.get("access") or "",
+           "notes": (state.get("extra") or "").strip(), "sections": sections,
+           "has_tc": any(l["tc"] for l in walk + adds), "has_added": bool(adds)}
+    n = {"lines": len(walk) + len(adds), "standard": len(con_std), "tc": sum(1 for l in walk + adds if l["tc"]),
+         "added": len(adds), "done": sum(1 for l in con_std + walk + adds if l["id"] in done),
+         "all": len(con_std) + len(walk) + len(adds)}
+    return doc, n
 
 
 def checklist_lines(state):
-    """Flat list for the follow-up / check-off screen."""
+    """Flat list for the follow-up / check-off screen (includes D&S's own every-turn tasks)."""
     std, walk, adds = lines(state)
     done = state.get("done") or {}
     out = []
     for s_ in std:
-        out.append({"id": s_["id"], "group": "D&S Turn Standard", "task": s_["task"], "trade": s_["trade"],
-                    "priority": 0, "tc": False, "qty": 1, "note": "", "done": done.get(s_["id"])})
+        out.append({"id": s_["id"], "group": "Every turn" + ("" if s_["contractor"] else " (D&S tasks)"), "task": s_["task"],
+                    "trade": s_["trade"], "priority": 0, "tc": False, "qty": 1, "note": "", "done": done.get(s_["id"])})
     for l in walk:
         out.append({"id": l["id"], "group": "%s: %s" % (l["zone"], l["room"]), "task": l["task"], "trade": l["trade"],
                     "priority": l["priority"], "tc": l["tc"], "qty": l["qty"], "note": l["note"],
