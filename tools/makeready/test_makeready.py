@@ -128,6 +128,21 @@ cov = next(r for g in elec["groups"] for r in g["rows"] if r["task"].startswith(
 assert cov["qty"] == 3 and " x1" in cov["where"] and " x2" in cov["where"], cov
 assert c.get("/makeready/api/list").get_json()["inspections"][0]["completed"]
 
+# whole-unit repaint covers every room's paint/patch items
+secs3 = CL.build({"bedrooms": 2})
+whole = next(i for i in secs3[0]["items"] if i["label"].startswith("Whole interior needs paint"))
+room_paint = [i for s_ in secs3 for i in s_["items"] if i.get("coveredBy") == whole["key"]]
+assert len(room_paint) >= 8, len(room_paint)
+marks = {i["key"]: {"s": "ok"} for s_ in secs3 for i in s_["items"]}
+for i in room_paint:
+    marks.pop(i["key"])                       # rooms left unanswered...
+marks[whole["key"]] = {"s": "flag", "n": "Walls worn throughout"}
+st3 = {"sections": secs3, "marks": marks, "overview": {s_["id"]: ["x"] for s_ in secs3}, "profile": {}}
+assert not [m for m in sow.missing(st3) if "Not checked" in m["what"]]   # ...are covered, not missing
+marks[room_paint[0]["key"]] = {"s": "flag", "n": "scuffs"}               # a room flag under the whole-unit call
+_, walk, _ = sow.lines(st3)
+assert [l["task"][:18] for l in walk] == ["Repaint entire int"], [l["task"] for l in walk]
+
 # reopen clears the stamp
 c.post("/makeready/api/reopen", json={"job": job, "by": "John"})
 assert not c.get("/makeready/api/load/" + job).get_json()["state"]["completedAt"]

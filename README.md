@@ -92,7 +92,10 @@ Add item.
   answers. `STANDARD` holds the every-turn lines: `contractor=True` ones (deep clean, HVAC
   filter, carpet cleaning) print on the scope; the rest (rekey, keypad codes, fridge filter)
   are D&S tasks shown only in Follow-up, so contractors never price boilerplate. The paint
-  rule is the paint item's fix text, chosen by "exact paint on file". Item keys are
+  rule is the paint item's fix text, chosen by "exact paint on file". The first area,
+  **Whole Unit**, holds big-picture calls (whole interior repaint, all blinds, flooring
+  throughout, exterior paint); flagging one covers the matching room items (`covers` →
+  `coveredBy`) so the scope says it once. Item keys are
   `section:label-slug`, so reordering or adding items never scrambles a saved inspection.
 - A flag needs a note or a photo (a TENANT CHARGE flag needs a photo) plus a quantity; it can
   be tagged `*` strongly recommended, `**` required (red) and **TENANT CHARGE** (priced

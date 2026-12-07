@@ -53,6 +53,12 @@ def fmt_date(iso):
 #   every item answered; every flag has a note or a photo; tenant-charge flags
 #   need a photo (deposit evidence); every room has a wide photo.
 # --------------------------------------------------------------------------
+def covered(it, marks):
+    """Room item covered by a flagged whole-unit call (e.g. whole interior repaint)."""
+    c = it.get("coveredBy")
+    return bool(c and (marks.get(c) or {}).get("s") == "flag")
+
+
 def missing(state):
     out = []
     marks = state.get("marks") or {}
@@ -62,6 +68,8 @@ def missing(state):
         if sec.get("overview") and not (overview.get(sec["id"]) or []):
             out.append({"sec": si, "room": sec["name"], "what": "Room photo (wide shot of the whole area)"})
         for it in sec.get("items", []):
+            if covered(it, marks):
+                continue
             m = marks.get(it["key"]) or {}
             s = m.get("s")
             has_note, has_photo = bool((m.get("n") or "").strip()), bool(m.get("p") or [])
@@ -105,7 +113,7 @@ def lines(state):
     for sec in state.get("sections") or []:
         for it in sec.get("items", []):
             m = marks.get(it["key"]) or {}
-            if m.get("s") == "flag":
+            if m.get("s") == "flag" and not covered(it, marks):
                 walk.append(_line(it.get("fix") or it["label"], m, it.get("trade"), sec["zone"], sec["name"], m.get("p"),
                                   lid=it["key"]))
         for c in custom.get(sec["id"], []) or []:

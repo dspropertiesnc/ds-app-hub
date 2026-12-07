@@ -117,7 +117,7 @@ def api_list():
         marks = st.get("marks") or {}
         total = sum(len(s.get("items", [])) for s in st.get("sections") or [])
         done = sum(1 for s in st.get("sections") or [] for i in s.get("items", [])
-                   if (marks.get(i["key"]) or {}).get("s") in ("ok", "flag", "na"))
+                   if (marks.get(i["key"]) or {}).get("s") in ("ok", "flag", "na") or sow.covered(i, marks))
         flags = sum(1 for m in marks.values() if (m or {}).get("s") == "flag")
         out.append({"job": job, "address": st.get("address") or "(no address)", "inspector": st.get("inspector") or "",
                     "createdAt": st.get("createdAt"), "updatedAt": st.get("updatedAt"),

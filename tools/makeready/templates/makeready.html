@@ -471,7 +471,8 @@ function tradeSel(m){
 }
 
 /* ---------- walkthrough ---------- */
-function totals(){ let t=0,d=0; (state.sections||[]).forEach(s=>s.items.forEach(i=>{ t++; if(state.marks[i.key]&&state.marks[i.key].s) d++; })); return {t,d}; }
+function covered(it){ const c=it.coveredBy; return !!(c&&state.marks[c]&&state.marks[c].s==='flag'); }
+function totals(){ let t=0,d=0; (state.sections||[]).forEach(s=>s.items.forEach(i=>{ t++; if(covered(i)||(state.marks[i.key]&&state.marks[i.key].s)) d++; })); return {t,d}; }
 function secMissing(s){ return missingList().filter(m=>m.sec===state.sections.indexOf(s)).length; }
 function renderWalk(){
   const s=state.sections[state.idx];
@@ -502,6 +503,11 @@ function renderWalk(){
   });
 }
 function itemEl(it){
+  if(covered(it)){
+    const d=document.createElement('div'); d.className='item done';
+    d.innerHTML='<div class="ilabel">'+esc(it.label)+'</div><div class="ihint">Covered by the whole-unit call: <b>'+esc(it.coveredLabel)+'</b>. Nothing to mark here.</div>';
+    return d;
+  }
   const m=state.marks[it.key]||(state.marks[it.key]={s:'',n:'',p:[]});
   const d=document.createElement('div'); d.className='item'+(m.s==='flag'?' flagged':'')+(m.s&&m.s!=='flag'?' done':'');
   d.innerHTML='<div class="ilabel">'+esc(it.label)+'</div><div class="ihint">'+esc(it.hint)+'</div>';
@@ -556,7 +562,7 @@ function missingList(){
   const out=[];
   (state.sections||[]).forEach((sec,si)=>{
     if(sec.overview && !(state.overview[sec.id]||[]).length) out.push({sec:si,room:sec.name,what:'Room photo'});
-    sec.items.forEach(it=>{ const m=state.marks[it.key]||{};
+    sec.items.forEach(it=>{ if(covered(it)) return; const m=state.marks[it.key]||{};
       if(!m.s) out.push({sec:si,room:sec.name,what:'Not checked: '+it.label});
       else if(m.s==='flag'){ const note=!!(m.n||'').trim(), pic=!!(m.p||[]).length;
         if(m.tc&&!pic) out.push({sec:si,room:sec.name,what:'Tenant charge needs a photo: '+it.label});

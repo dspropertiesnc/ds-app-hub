@@ -72,8 +72,8 @@ PROFILE = [
 PROFILE_DEFAULTS = {p["key"]: p["default"] for p in PROFILE}
 
 
-def I(label, hint, fix, trade=None, when=None):
-    return {"label": label, "hint": hint, "fix": fix, "trade": trade, "when": when}
+def I(label, hint, fix, trade=None, when=None, covers=None):
+    return {"label": label, "hint": hint, "fix": fix, "trade": trade, "when": when, "covers": covers}
 
 
 # --------------------------------------------------------------------------
@@ -168,6 +168,27 @@ def _ext_door(name):
 # per_level=True repeats every item once per finished level ({level} in label).
 # --------------------------------------------------------------------------
 SECTIONS = [
+    # ---------------- WHOLE UNIT ----------------
+    # Big-picture calls. Flagging one covers the matching room-by-room items, so the
+    # scope says "repaint the whole interior" once instead of room after room.
+    {"id": "whole", "zone": "Interior", "name": "Whole Unit (big-picture calls)", "overview": False, "items": [
+        I("Whole interior needs paint (not room by room)",
+          "Walk the unit once before you start. If most rooms need paint, flag this: every room's paint and patch items are covered by it. Note any ceilings, trim or doors to include, and colors.",
+          "Repaint entire interior: patch all holes, then paint all walls corner to corner (ceilings, trim and doors as noted). Record the color and sheen used.",
+          PAINT, covers=["Walls & ceiling paint", "Walls: nails, screws & anchors"]),
+        I("Replace all blinds so they match (not just damaged ones)",
+          "Only when the blinds are mismatched or worn throughout. Otherwise leave this OK and flag damaged blinds room by room.",
+          "Replace every window blind in the unit with matching 2\" vinyl mini blinds (count in quantity).",
+          WIN, covers=["Every window has a working blind"]),
+        I("Flooring needs replacing throughout (type and rooms in the note)",
+          "Only when flooring is being replaced unit-wide. Note the flooring type and which rooms.",
+          "Replace flooring throughout (type and rooms per note).",
+          FLOOR, covers=["Flooring sound"]),
+        I("Whole exterior needs paint",
+          "Peeling or faded paint on most of the siding and trim.",
+          "Prep and repaint exterior siding and trim (scrape, prime bare wood, caulk).", PAINT),
+    ]},
+
     # ---------------- INTERIOR ----------------
     {"id": "front_door", "zone": "Interior", "name": "Front Door", "overview": True,
      "items": _ext_door("Front Door") + [
@@ -497,7 +518,10 @@ def _expand_items(sec_id, items, p):
             key = "%s:%s" % (sec_id, _slug(label))
             assert key not in seen, key
             seen.add(key)
-            out.append({"key": key, "label": label, "hint": it["hint"], "fix": sub(it["fix"]), "trade": it["trade"]})
+            row = {"key": key, "label": label, "hint": it["hint"], "fix": sub(it["fix"]), "trade": it["trade"]}
+            if it.get("covers"):
+                row["covers"] = it["covers"]
+            out.append(row)
     return out
 
 
@@ -527,7 +551,19 @@ def build(profile=None):
                                 items=_expand_items(sid, sec["items"], p)))
         else:
             out.append(dict(base, id=sec["id"], name=sec["name"], items=_expand_items(sec["id"], sec["items"], p)))
-    return [s for s in out if s["items"]]
+    out = [s for s in out if s["items"]]
+    # Link room items to the whole-unit call that covers them.
+    for s in out:
+        for w in s["items"]:
+            for prefix in w.get("covers") or []:
+                for s2 in out:
+                    if s2 is s:
+                        continue
+                    for it in s2["items"]:
+                        if it["label"].startswith(prefix):
+                            it["coveredBy"] = w["key"]
+                            it["coveredLabel"] = w["label"]
+    return out
 
 
 def standard_lines(profile=None, contractor=None):
