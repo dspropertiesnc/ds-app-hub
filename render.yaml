@@ -86,5 +86,12 @@ services:
         sync: false
       - key: GOOGLE_CALENDAR_USER
         value: info@dspropertiesnc.com             # the Workspace user whose calendar holds the appointments
+      # Rent Comps (/rent-comps/ and its Claude connector at /rent-comps/mcp/<RENTCOMPS_MCP_TOKEN>)
+      - key: RENTCAST_API_KEY
+        sync: false          # app.rentcast.io/app/api > API key (needs an active API plan; each lookup uses 1 of the plan's monthly requests)
+      - key: RENTOMETER_API_KEY
+        sync: false          # rentometer.com/rentometer-api/settings > API key (needs Pro with API access)
+      - key: RENTCOMPS_MCP_TOKEN
+        sync: false          # long random string; the Claude connector URL is /rent-comps/mcp/<this>
       - key: HUB_PUBLIC_URL
         value: https://ds-tools.onrender.com       # base of the tenant links in appointment texts

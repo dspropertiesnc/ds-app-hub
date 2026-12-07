@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block title %}Rent Comps — Doss &amp; Spaulding{% endblock %}
+{% block nav %}<a href="/">All tools</a>{% endblock %}
+{% block style %}
+  main{max-width:1000px}
+  h1{font-size:20px;margin:4px 0 2px}
+  .sub{color:var(--gray);font-size:13px;margin:0 0 14px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+  .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+  label{display:block;font-size:12.5px;font-weight:600;color:#333}
+  input[type=text],input[type=number],select{width:100%;margin-top:4px;padding:9px 10px;border:1px solid #d9d2c5;border-radius:8px;font-size:15px;background:#fff}
+  .chk{display:flex;gap:8px;align-items:center;font-size:13px;font-weight:400;margin-top:10px}
+  .btn{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:10px 16px;font-weight:700;font-size:14px;cursor:pointer}
+  .btn.ghost{background:#fff;color:var(--accent-dark);border:1px solid var(--accent)}
+  .btn:disabled{opacity:.5;cursor:default}
+  .acts{display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap}
+  .warn{background:#fbf3e2;color:#7a5b1a;border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:10px}
+  .err{background:#fbe9e7;color:#b3261e;border-radius:8px;padding:8px 10px;font-size:13px;margin:6px 0}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media (max-width:700px){.two{grid-template-columns:1fr}}
+  .big{font-size:30px;font-weight:800;color:var(--accent-dark)}
+  .lbl{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--gray);font-weight:700}
+  .muted{color:var(--gray);font-size:12.5px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:6px 6px;border-bottom:1px solid #f1ece3;white-space:nowrap}
+  th{font-size:11.5px;color:var(--gray);text-transform:uppercase}
+  td.a{white-space:normal}
+  .scroll{overflow-x:auto}
+  .pill{display:inline-block;font-size:11px;padding:2px 7px;border-radius:99px;background:#efe7d9;color:#6b4f22}
+  .pill.act{background:#e8f3e9;color:#2e7d32}
+  .pill.stale{background:#fbe9e7;color:#b3261e}
+{% endblock %}
+{% block content %}
+<h1>Rent Comps</h1>
+<p class="sub">RentCast and Rentometer side by side. Both use advertised asking rents, not signed leases.</p>
+
+{% if not rentcast or not rentometer %}
+<div class="warn">
+  {% if not rentcast %}RentCast isn't connected (RENTCAST_API_KEY on Render). {% endif %}
+  {% if not rentometer %}Rentometer isn't connected (RENTOMETER_API_KEY on Render).{% endif %}
+</div>
+{% endif %}
+
+<div class="card">
+  <label>Property address<input type="text" id="addr" placeholder="1207 16th St, Greensboro, NC 27405" autocomplete="off"></label>
+  <div class="row" style="margin-top:10px">
+    <label>Beds<input type="number" id="beds" min="0" max="10" placeholder="auto"></label>
+    <label>Baths<input type="number" id="baths" min="0" step="0.5" placeholder="auto"></label>
+    <label>Sq ft<input type="number" id="sqft" min="0" placeholder="auto"></label>
+    <label>Type<select id="ptype"><option value="">auto</option><option>Single Family</option><option>Townhouse</option>
+      <option>Condo</option><option>Multi-Family</option><option>Apartment</option><option>Manufactured</option></select></label>
+  </div>
+  <label class="chk"><input type="checkbox" id="rmcomps"> Also list Rentometer's comps (uses 1 Premium credit)</label>
+  <label class="chk"><input type="checkbox" id="fresh"> Skip the 12-hour cache (spends new calls)</label>
+  <div class="acts">
+    <button class="btn" id="go">Get comps</button>
+    <button class="btn ghost" id="mkt" disabled>ZIP market stats</button>
+    <span class="muted" id="msg"></span>
+  </div>
+  <p class="muted" style="margin-bottom:0">Leave beds/baths/sq ft blank to use public records. Each new search uses 1 RentCast request and 1 Rentometer QuickView credit.</p>
+</div>
+
+<div id="out"></div>
+<div id="market"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const money = n => (n == null || n === '') ? '—' : '$' + Math.round(n).toLocaleString();
+let lastZip = '';
+
+async function post(url, body) {
+  const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({error: 'Unexpected response (' + r.status + ')'}));
+  if (!r.ok) throw new Error(j.error || ('Error ' + r.status));
+  return j;
+}
+
+function rcCard(rc, err) {
+  if (err) return `<div class="card"><div class="lbl">RentCast</div><div class="err">${esc(err)}</div></div>`;
+  const s = rc.subject || {}, st = rc.comp_stats || {};
+  return `<div class="card"><div class="lbl">RentCast estimate</div>
+    <div class="big">${money(rc.rent)}</div>
+    <div class="muted">Range ${money(rc.rent_low)} to ${money(rc.rent_high)} · ${st.count || 0} comps, median ${money(st.median)}${rc.cached ? ' · cached ' + esc(rc.fetched_at) : ''}</div>
+    <p class="muted" style="margin:8px 0 0">${esc(s.formattedAddress)}<br>${esc(s.bedrooms)} bd / ${esc(s.bathrooms)} ba · ${s.squareFootage ? s.squareFootage.toLocaleString() + ' sq ft' : 'sq ft n/a'} · ${esc(s.propertyType)}${s.yearBuilt ? ' · built ' + s.yearBuilt : ''}${s.lastSalePrice ? '<br>Last sold ' + esc(s.lastSaleDate) + ' for ' + money(s.lastSalePrice) : ''}</p></div>`;
+}
+
+function rmCard(rm, err) {
+  if (err) return `<div class="card"><div class="lbl">Rentometer</div><div class="err">${esc(err)}</div></div>`;
+  return `<div class="card"><div class="lbl">Rentometer median</div>
+    <div class="big">${money(rm.median)}</div>
+    <div class="muted">Middle half ${money(rm.percentile_25)} to ${money(rm.percentile_75)} · average ${money(rm.mean)}</div>
+    <p class="muted" style="margin:8px 0 0">${esc(rm.samples)} listings within ${esc(rm.radius_miles)} mi · ${esc(rm.bedrooms)} bd, baths ${esc(rm.baths || 'any')}, ${esc(rm.building_type || 'any type')}${rm.credits_remaining != null ? '<br>QuickView credits left: ' + rm.credits_remaining : ''}${rm.quickview_url ? '<br><a href="' + esc(rm.quickview_url) + '" target="_blank" rel="noopener">Open in Rentometer</a>' : ''}</p></div>`;
+}
+
+function rcTable(rc) {
+  const stale = new Set(((rc.comp_stats || {}).stale_actives || []).map(x => x.address));
+  const rows = (rc.comparables || []).map(c => {
+    const pill = (c.status || '').toLowerCase() === 'active'
+      ? `<span class="pill ${stale.has(c.formattedAddress) ? 'stale' : 'act'}">${stale.has(c.formattedAddress) ? 'Active, stale' : 'Active'}</span>`
+      : `<span class="pill">Off market${c.removedDate ? ' ' + esc(c.removedDate) : ''}</span>`;
+    return `<tr><td class="a">${esc(c.formattedAddress)}</td><td>${esc(c.bedrooms)}/${esc(c.bathrooms)}</td><td>${c.squareFootage ? c.squareFootage.toLocaleString() : '—'}</td><td><b>${money(c.price)}</b></td><td>${pill}</td><td>${esc(c.daysOnMarket)}</td><td>${esc(c.distance)} mi</td></tr>`;
+  }).join('');
+  return `<div class="card"><div class="lbl">RentCast comps</div><div class="scroll"><table>
+    <tr><th>Address</th><th>Bd/Ba</th><th>Sq ft</th><th>Rent</th><th>Status</th><th>DOM</th><th>Dist</th></tr>${rows}</table></div>
+    <p class="muted" style="margin-bottom:0">"Active, stale" = still listed after 60+ days, a sign the asking rent is above the market. One- and two-day listings that went off market are often relists, not leases.</p></div>`;
+}
+
+function rmTable(rmc, err) {
+  if (err) return `<div class="card"><div class="lbl">Rentometer comps</div><div class="err">${esc(err)}</div></div>`;
+  if (!rmc) return '';
+  const rows = (rmc.comparables || []).map(c => `<tr><td class="a">${esc(c.address)}${c.outlier ? ' <span class="pill stale">outlier</span>' : ''}</td><td>${esc(c.bedrooms)}/${esc(c.baths)}</td><td>${c.sqft ? Number(c.sqft).toLocaleString() : '—'}</td><td><b>${money(c.price)}</b></td><td>${esc(c.last_seen)}</td><td>${esc(c.distance)} mi</td></tr>`).join('');
+  return `<div class="card"><div class="lbl">Rentometer comps (${esc(rmc.sample_size)} in sample)</div><div class="scroll"><table>
+    <tr><th>Address</th><th>Bd/Ba</th><th>Sq ft</th><th>Rent</th><th>Last seen</th><th>Dist</th></tr>${rows}</table></div>
+    ${rmc.credits_remaining != null ? '<p class="muted" style="margin-bottom:0">Premium credits left: ' + rmc.credits_remaining + '</p>' : ''}</div>`;
+}
+
+$('go').onclick = async () => {
+  const body = {address: $('addr').value.trim(), bedrooms: $('beds').value, bathrooms: $('baths').value,
+    square_footage: $('sqft').value, property_type: $('ptype').value,
+    include_rentometer_comps: $('rmcomps').checked, fresh: $('fresh').checked};
+  if (!body.address) { $('msg').textContent = 'Enter the full address first.'; return; }
+  $('go').disabled = true; $('msg').textContent = 'Pulling comps…'; $('out').innerHTML = ''; $('market').innerHTML = '';
+  try {
+    const d = await post('/rent-comps/api/compare', body);
+    const S = d.sources || {}, E = d.errors || {}, sm = d.summary || {};
+    let gap = '';
+    if (sm.gap != null) gap = `<div class="card"><b>The 2 sources are ${money(sm.gap)} apart (${sm.gap_pct}%).</b> <span class="muted">${sm.gap_pct > 10 ? 'That is a wide gap: lean on the comps table and the property\'s condition.' : 'They roughly agree.'}</span></div>`;
+    $('out').innerHTML = gap + `<div class="two">${rcCard(S.rentcast, E.rentcast)}${rmCard(S.rentometer, E.rentometer)}</div>`
+      + (S.rentcast ? rcTable(S.rentcast) : '') + rmTable(S.rentometer_comps, E.rentometer_comps);
+    const m = ((S.rentcast || {}).subject || {}).formattedAddress || body.address;
+    const z = (m.match(/\b(\d{5})(?:-\d{4})?\s*$/) || [])[1] || '';
+    lastZip = z; $('mkt').disabled = !z; $('mkt').textContent = z ? 'ZIP ' + z + ' market stats' : 'ZIP market stats';
+    $('msg').textContent = '';
+  } catch (e) { $('msg').textContent = e.message; }
+  $('go').disabled = false;
+};
+
+$('mkt').onclick = async () => {
+  if (!lastZip) return;
+  $('mkt').disabled = true; $('msg').textContent = 'Loading ZIP ' + lastZip + '…';
+  try {
+    const m = await post('/rent-comps/api/market', {zip_code: lastZip, fresh: $('fresh').checked});
+    const beds = (m.by_bedrooms || []).map(b => `<tr><td>${esc(b.bedrooms)} bd</td><td>${money(b.medianRent)}</td><td>${money(b.averageRent)}</td><td>${money(b.minRent)} to ${money(b.maxRent)}</td><td>${esc(b.averageDaysOnMarket)}</td><td>${esc(b.totalListings)}</td></tr>`).join('');
+    const hist = (m.history || []).map(h => `<tr><td>${esc(h.month)}</td><td>${money(h.median_rent)}</td><td>${money(h.average_rent)}</td><td>${esc(h.listings)}</td></tr>`).join('');
+    $('market').innerHTML = `<div class="card"><div class="lbl">ZIP ${esc(m.zip)} rental market (RentCast, updated ${esc(m.updated)})</div>
+      <p>Median ${money(m.median_rent)} · average ${money(m.average_rent)} · ${esc(m.total_listings)} listings · ${esc(m.average_days_on_market)} avg days on market</p>
+      <div class="scroll"><table><tr><th>Beds</th><th>Median</th><th>Average</th><th>Range</th><th>Avg DOM</th><th>Listings</th></tr>${beds}</table></div>
+      <div class="scroll" style="margin-top:10px"><table><tr><th>Month</th><th>Median</th><th>Average</th><th>Listings</th></tr>${hist}</table></div></div>`;
+    $('msg').textContent = '';
+  } catch (e) { $('msg').textContent = e.message; }
+  $('mkt').disabled = false;
+};
+$('addr').addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
+</script>
+{% endblock %}
