@@ -2,9 +2,8 @@
 
 Layout: header (kind, address, logo) -> gold rule -> info strip (inspector,
 completed, generated) -> access / notes -> how to read it -> sections, each a
-dark bar, then per room/trade an item table (check, task, [location], qty,
-price) -> photos per section -> bid totals and contractor sign-off -> footer
-with page numbers.
+dark bar, then per room/trade an item table (check, task, [location],
+qty) -> photos per section -> footer with page numbers.
 """
 import os
 from docx import Document
@@ -191,8 +190,14 @@ def _legend(doc, d):
         for text, size, bold, color in part:
             _font(pp.add_run(text), size, bold, color, SANS)
     p = _para(doc, 4, 0)
-    _font(p.add_run("Write a price on every line. Quantity is per line; the room heading (or the Location column) says where."),
-          8.5, False, MUTED, SANS, italic=True)
+    ask = []
+    if d.get("has_tc"):
+        ask.append("list every TENANT CHARGE item as its own line in your bid")
+    if d.get("has_added"):
+        ask.append("bid anything under Added After Original Scope separately")
+    text = ("Please " + " and ".join(ask) + ". " if ask else "") + \
+        "Quantity is per line; the room heading (or the Location column) says where."
+    _font(p.add_run(text), 8.5, False, INK if ask else MUTED, SANS, italic=not ask)
 
 
 def _p_shade(p, hx):
@@ -220,10 +225,10 @@ def _group_title(doc, name):
 
 
 def _items(doc, rows, where=False):
-    widths = [0.32, 3.55, 1.45, 0.6, 1.38] if where else [0.32, 5.0, 0.6, 1.38]
+    widths = [0.32, 4.6, 1.78, 0.6] if where else [0.32, 6.38, 0.6]
     t = _table(doc, len(widths), widths)
     h = _row(t, header=True)
-    heads = ["", "TASK"] + (["LOCATION"] if where else []) + ["QTY", "PRICE"]
+    heads = ["", "TASK"] + (["LOCATION"] if where else []) + ["QTY"]
     for i, (c, txt) in enumerate(zip(h.cells, heads)):
         _cell_margins(c, 30, 40, 70, 70)
         _cell_borders(c, bottom=(6, INK))
@@ -258,7 +263,6 @@ def _items(doc, rows, where=False):
             _font(_para(cells[2].paragraphs[0], line=1.1).add_run(it.get("where") or ""), 9, False, INK, SANS)
             ci = 3
         _font(_para(cells[ci].paragraphs[0], align=WD_ALIGN_PARAGRAPH.CENTER).add_run(str(it.get("qty") or 1)), 10, True, INK, SANS)
-        _font(_para(cells[ci + 1].paragraphs[0]).add_run("$"), 9, False, "B5AA98", SANS)
 
 
 def _photos(doc, photos):
@@ -285,40 +289,6 @@ def _photos(doc, photos):
             _font(_para(c, 3, 0).add_run(label), 7.5, True, INK, SANS)
             if taken:
                 _font(_para(c, 0, 0).add_run(taken), 7, False, MUTED, SANS)
-
-
-def _totals(doc, d):
-    rows = [("Repairs and turn work", False)]
-    if d.get("has_tc"):
-        rows.append(("Tenant charge items (priced separately)", False))
-    if d.get("has_added"):
-        rows.append(("Added after original scope", False))
-    rows.append(("Total bid", True))
-    p = _para(doc, 16, 4)
-    _keep_next(p)
-    _font(p.add_run("BID SUMMARY"), 7.5, True, MUTED, SANS, spacing=1)
-    t = _table(doc, 4, [2.45, 2.45, 0.6, 1.8])
-    for label, strong in rows:
-        r = _row(t)
-        a = r.cells[0].merge(r.cells[1]).merge(r.cells[2]); b = r.cells[3]
-        for c in (a, b):
-            _cell_margins(c, 60, 60, 90, 90)
-            _cell_borders(c, bottom=(8 if strong else 4, INK if strong else LINE))
-        pa = _para(a.paragraphs[0], align=WD_ALIGN_PARAGRAPH.RIGHT); _keep_next(pa)
-        _font(pa.add_run(label), 10.5 if strong else 9.5, strong, INK, SERIF if strong else SANS)
-        pb = _para(b.paragraphs[0]); _keep_next(pb)
-        _font(pb.add_run("$"), 10, strong, "B5AA98", SANS)
-    labels = ("Contractor / company", "Phone or email", "Date")
-    r = _row(t)
-    cells = [r.cells[0], r.cells[1], r.cells[2].merge(r.cells[3])]
-    for c in cells:
-        _cell_margins(c, 380, 30, 60, 160); _cell_borders(c, bottom=(6, INK))
-        _keep_next(_para(c.paragraphs[0]))
-    r = _row(t)
-    cells = [r.cells[0], r.cells[1], r.cells[2].merge(r.cells[3])]
-    for c, label in zip(cells, labels):
-        _cell_margins(c, 30, 30, 60, 160)
-        _font(_para(c.paragraphs[0]).add_run(label.upper()), 7, True, MUTED, SANS, spacing=1)
 
 
 def _footer(doc, d):
@@ -354,7 +324,6 @@ def build(d, out_path, logo_path=None):
             _group_title(doc, g["name"])
             _items(doc, g["rows"], where=bool(g.get("where")))
         _photos(doc, sec.get("photos") or [])
-    _totals(doc, d)
     _footer(doc, d)
     doc.save(out_path)
     return out_path

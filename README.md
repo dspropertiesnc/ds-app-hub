@@ -90,7 +90,7 @@ Add item.
   (how to check it), a `fix` (the exact scope line printed when flagged) and a `trade`.
   Detectors are generated per level/bedroom/garage and remotes per garage door from the setup
   answers. `STANDARD` holds the every-turn lines: `contractor=True` ones (deep clean, HVAC
-  filter, carpet cleaning) print on the scope; the rest (rekey, keypad codes, fridge filter)
+  filter if central air, carpet cleaning only when carpet stays) print on the scope; the rest (rekey, keypad codes, fridge filter)
   are D&S tasks shown only in Follow-up, so contractors never price boilerplate. The paint
   rule is the paint item's fix text, chosen by "exact paint on file". The first area,
   **Whole Unit**, holds big-picture calls (whole interior repaint, all blinds, flooring
@@ -108,8 +108,9 @@ Add item.
   at once, and done lines print ☑ on a regenerated scope.
 - `sow.py` — builds the Scope of Work deterministically (no AI), by room (D&S format) or by
   trade (the same task in several rooms combines into one line with a per-room breakdown).
-  `sow_doc.py` renders it: black-and-gold header, info strip, legend, item tables with Qty
-  and Price columns, photos per section, bid summary and contractor sign-off, page numbers. Tests: `python -m tools.makeready.test_makeready`.
+  `sow_doc.py` renders it: black-and-gold header, info strip, legend (asks contractors to list
+  tenant charges and added items separately in their own bid), item tables with Qty, photos
+  per section, page numbers. Contractors bid in their own format, so there's no price column. Tests: `python -m tools.makeready.test_makeready`.
 - Same email buttons as the punchlist tool (info@, admin@, john@, alina@, plus a custom
   address), sent from `PUNCHLIST_FROM`.
 - Progress autosaves to the phone after every tap and photos upload one at a time, so the

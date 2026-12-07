@@ -127,7 +127,7 @@ def lines(state):
             adds.append(_line(a["task"], a, a.get("trade"), zone, a.get("room") or "General", a.get("p"),
                               added={"at": a.get("addedAt"), "by": a.get("by") or ""}, lid="a:%s" % a.get("id")))
     std = [{"id": "std:" + CL._slug(t[:60]), "task": t, "trade": tr, "contractor": con}
-           for t, tr, con in CL.standard_lines(state.get("profile"))]
+           for t, tr, con in CL.standard_lines(state.get("profile"), marks=marks)]
     return std, walk, adds
 
 

@@ -58,6 +58,7 @@ PROFILE = [
     {"key": "disposal",      "label": "Garbage disposal",           "type": "bool", "default": False},
     {"key": "laundry",       "label": "Washer / dryer hookups",     "type": "bool", "default": True},
     {"key": "carpet",        "label": "Carpet anywhere in the unit", "type": "bool", "default": True},
+    {"key": "central_hvac",  "label": "Central heat / air (has a filter)", "type": "bool", "default": True},
     {"key": "garage",        "label": "Garage",                     "type": "bool", "default": False},
     {"key": "garage_cars",   "label": "Garage size (cars)",         "type": "count", "min": 1, "max": 4, "default": 1, "dep": "garage"},
     {"key": "garage_doors",  "label": "Garage overhead doors",      "type": "count", "min": 1, "max": 3, "default": 1, "dep": "garage"},
@@ -355,7 +356,7 @@ SECTIONS = [
           "Locate and repair hidden water leak (meter moving with all fixtures off).", PLUMB),
     ]},
 
-    {"id": "hvac", "zone": "Interior", "name": "Heating & Cooling", "overview": True, "items": [
+    {"id": "hvac", "zone": "Interior", "name": "Heating & Cooling", "when": "central_hvac", "overview": True, "items": [
         I("Filter replaced (write the size in the note)", "Pull it out. Dirty or wrong size = flag. Always note the size.",
           "Replace HVAC filter (size noted).", HVAC),
         I("Heat runs and blows warm", "Set to heat; vents warm within a few minutes.", "Service heating system; not producing heat.", HVAC),
@@ -469,8 +470,8 @@ STANDARD = [
     ("Deep clean entire unit to D&S move-in standard: inside all appliances, cabinets and drawers inside and out, "
      "baseboards, blinds, ceiling fans, light fixtures, window sills and tracks, outlet covers, doors and frames; "
      "descale tubs, showers, toilets and faucets; floors last.", CLEAN, None, True),
-    ("Replace HVAC filter (record size and date on the filter).", HVAC, None, True),
-    ("Professional carpet cleaning (where carpet is not being replaced); provide the receipt.", FLOOR, "carpet", True),
+    ("Replace HVAC filter (record size and date on the filter).", HVAC, "central_hvac", True),
+    ("Professional carpet cleaning (where carpet is not being replaced); provide the receipt.", FLOOR, "carpet_to_clean", True),
     ("Rekey every exterior lock (SmartKey rekeyed on site during the walk); confirm a working key for each keyed door.", LOCKS, None, False),
     ("Reset keypad lock and garage keypad codes; record the new codes in the office file.", LOCKS, None, False),
     ("Replace refrigerator water filter (if equipped).", APPL, "fridge", False),
@@ -566,13 +567,32 @@ def build(profile=None):
     return out
 
 
-def standard_lines(profile=None, contractor=None):
+def _carpet_to_clean(p, marks):
+    """Carpet cleaning only when there is carpet that stays: the setup says there's carpet,
+    the walk didn't mark the carpet items N/A, and flooring isn't being replaced throughout."""
+    if not p.get("carpet"):
+        return False
+    if marks is None:
+        return True
+    carpet = [m for k, m in marks.items() if k.startswith("carpet:")]
+    if carpet and all((m or {}).get("s") == "na" for m in carpet):
+        return False
+    if (marks.get("whole:" + _slug("Flooring needs replacing throughout (type and rooms in the note)")) or {}).get("s") == "flag":
+        return False
+    return True
+
+
+def standard_lines(profile=None, contractor=None, marks=None):
     """Every-turn lines for this property: [(task, trade, contractor)].
-    contractor=True/False filters to the contractor lines or D&S's own tasks."""
+    contractor=True/False filters to the contractor lines or D&S's own tasks.
+    marks (the walk's answers) lets a line drop out when the walk shows it doesn't apply."""
     p = _prof(profile)
     out = []
     for task, trade, when, is_con in STANDARD:
-        if when and not p.get(when):
+        if when == "carpet_to_clean":
+            if not _carpet_to_clean(p, marks):
+                continue
+        elif when and not p.get(when):
             continue
         if contractor is not None and is_con != contractor:
             continue

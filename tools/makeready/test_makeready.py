@@ -143,6 +143,17 @@ marks[room_paint[0]["key"]] = {"s": "flag", "n": "scuffs"}               # a roo
 _, walk, _ = sow.lines(st3)
 assert [l["task"][:18] for l in walk] == ["Repaint entire int"], [l["task"] for l in walk]
 
+# carpet cleaning only when there's carpet that stays
+con = lambda prof, marks=None: [t for t, _, c in CL.standard_lines(prof, contractor=True, marks=marks)]
+assert any("carpet" in t for t in con({"carpet": True}))
+assert not any("carpet" in t for t in con({"carpet": False}))
+na = {"carpet:" + CL._slug("Carpet can be cleaned (not replaced)"): {"s": "na"},
+      "carpet:" + CL._slug("Seams down, no exposed tack strip at thresholds"): {"s": "na"}}
+assert not any("carpet" in t for t in con({"carpet": True}, na))
+wf = {"whole:" + CL._slug("Flooring needs replacing throughout (type and rooms in the note)"): {"s": "flag"}}
+assert not any("carpet" in t for t in con({"carpet": True}, wf))
+assert not any("HVAC" in t for t in con({"central_hvac": False}))
+
 # reopen clears the stamp
 c.post("/makeready/api/reopen", json={"job": job, "by": "John"})
 assert not c.get("/makeready/api/load/" + job).get_json()["state"]["completedAt"]
