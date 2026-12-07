@@ -7,6 +7,7 @@ Keys live in Render env vars, never in a chat:
 What each call costs:
   RentCast rent estimate ............ 1 RentCast API request (counts against the plan's monthly quota)
   RentCast market stats ............. 1 RentCast API request
+  RentCast value estimate (AVM) ..... 1 RentCast API request
   Rentometer summary ................ 1 QuickView credit
   Rentometer nearby comps ........... 1 Premium credit (the scarce one)
   Rentometer rate_limit / credits ... free
@@ -14,7 +15,8 @@ What each call costs:
 Every paid answer is cached in memory for CACHE_HOURS (default 12), keyed on the exact request, so asking about
 the same address twice in a day spends nothing. Pass fresh=True to skip the cache.
 
-Both services return ASKING rents from listings, not signed-lease rents.
+Both services return ASKING rents from listings, not signed-lease rents. The RentCast value estimate is built
+from sale listings and is for internal deal analysis, not client-facing pricing.
 """
 import os, time, json, statistics, threading
 import requests
@@ -130,6 +132,51 @@ def rentcast_estimate(address, bedrooms=None, bathrooms=None, square_footage=Non
                 "comp_stats": comp_stats(comps, price="price", dom="daysOnMarket", status="status"),
                 "comparables": comps}
     return _cached(("rc_est", json.dumps(_clean(params), sort_keys=True)), fresh, fetch)
+
+
+def _per_sqft(price, sqft):
+    try:
+        return round(float(price) / float(sqft)) if price and sqft else None
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def rentcast_value(address, bedrooms=None, bathrooms=None, square_footage=None, property_type=None,
+                   max_radius=None, days_old=None, comp_count=15, fresh=False):
+    """RentCast AVM value estimate + comparable SALE listings (1 RentCast request).
+
+    RentCast describes the number as current market value or after-repair value (ARV). For Multi-Family and
+    Apartment it values the whole building (the rent estimate prices one unit). For internal deal analysis only:
+    client-facing pricing shows a suggested range from comps and condition, never an estimate of value.
+    """
+    if not address:
+        raise SourceError("An address is required (Street, City, State, Zip).")
+    params = {"address": address, "bedrooms": bedrooms, "bathrooms": bathrooms,
+              "squareFootage": square_footage, "propertyType": property_type, "maxRadius": max_radius,
+              "daysOld": days_old, "compCount": max(5, min(int(comp_count or 15), 25))}
+
+    def fetch():
+        d = _rentcast_get("/avm/value", params)
+        comps = []
+        for c in d.get("comparables") or []:
+            row = _rc_prop(c, comp=True)
+            if c.get("listingType"):
+                row["listingType"] = c["listingType"]
+            row["pricePerSqft"] = _per_sqft(row.get("price"), row.get("squareFootage"))
+            comps.append(row)
+        subj = _rc_prop(d.get("subjectProperty") or {})
+        ppsf = [c["pricePerSqft"] for c in comps if c.get("pricePerSqft")]
+        stats = comp_stats(comps, price="price", dom="daysOnMarket", status="status", stale_days=90)
+        if ppsf:
+            stats["median_price_per_sqft"] = int(statistics.median(ppsf))
+        return {"source": "RentCast", "value": d.get("price"), "value_low": d.get("priceRangeLow"),
+                "value_high": d.get("priceRangeHigh"),
+                "value_per_sqft": _per_sqft(d.get("price"), subj.get("squareFootage")),
+                "subject": subj, "comp_stats": stats, "comparables": comps,
+                "note": "RentCast AVM (automated model from sale listings, not an appraisal). Internal use: "
+                        "client-facing pricing gives a suggested range from comps and condition, not a value. "
+                        "Multi-Family/Apartment values are for the whole building."}
+    return _cached(("rc_val", json.dumps(_clean(params), sort_keys=True)), fresh, fetch)
 
 
 def rentcast_market(zip_code, history_months=12, fresh=False):

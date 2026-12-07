@@ -354,17 +354,21 @@ RentCast and Rentometer side by side for one address: RentCast's rent estimate a
 RentCast actives that have sat 60+ days (an asking-rent ceiling). A button pulls RentCast's ZIP market stats
 (rent by bedroom count, days on market, monthly history). Leave beds/baths/sq ft blank to use RentCast's
 public-record lookup; those values are passed on to Rentometer (baths become 1 or 1.5+, Single Family becomes
-house). Both sources are advertised asking rents, not signed leases.
+house). Both sources are advertised asking rents, not signed leases. A "Value estimate" button pulls RentCast's
+AVM value (current market value / ARV) with its range, $/sq ft and up to 25 sale comps (1 RentCast request). It's
+for internal deal analysis (flips, cash offers, acquisitions); client-facing pricing gives a suggested range from
+comps and condition, never an estimate of value. Multi-Family values are for the whole building.
 
 - **Keys (Render env vars only, never in a chat)**: `RENTCAST_API_KEY` (app.rentcast.io/app/api, needs an
   active API plan) and `RENTOMETER_API_KEY` (rentometer.com/rentometer-api/settings, needs Pro with API access).
   Either one can be missing; the other still works and the page says which isn't connected.
 - **Cost per new search**: 1 RentCast request + 1 Rentometer QuickView credit. "Also list Rentometer's comps"
-  adds 1 Rentometer Premium credit (the scarce kind). ZIP stats = 1 RentCast request. Answers are cached in
+  adds 1 Rentometer Premium credit (the scarce kind). ZIP stats = 1 RentCast request. Value estimate = 1 RentCast request. Answers are cached in
   memory for 12 hours (`RENTCOMPS_CACHE_HOURS`), so repeat lookups are free; "Skip the cache" forces new calls.
 - **Claude connector**: `/rent-comps/mcp/<RENTCOMPS_MCP_TOKEN>` (MCP Streamable HTTP, same design as the
   inspections connector; open without the team password because it checks its own token). Tools:
-  `compare_rent_sources` (start here), `rentcast_rent_estimate`, `rentcast_market_stats`, `rentometer_summary`,
+  `compare_rent_sources` (start here), `rentcast_rent_estimate`, `rentcast_value_estimate` (AVM value + sale
+  comps), `rentcast_market_stats`, `rentometer_summary`,
   `rentometer_comps` (Premium credit), `rent_comps_status` (free; shows which keys are set and Rentometer limits).
   Add it in Claude: Settings > Connectors > Add custom connector, URL
   `https://ds-tools.onrender.com/rent-comps/mcp/<token>`. Treat that URL like a password.

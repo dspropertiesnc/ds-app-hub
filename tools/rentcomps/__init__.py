@@ -42,6 +42,19 @@ def api_compare():
     return jsonify(out)
 
 
+@bp.route("/api/value", methods=["POST"])
+def api_value():
+    d = request.get_json(silent=True) or {}
+    if not (d.get("address") or "").strip():
+        return jsonify(error="Enter the full address: street, city, state and ZIP."), 400
+    try:
+        return jsonify(sources.rentcast_value(d["address"].strip(), _num(d.get("bedrooms")),
+                                              _num(d.get("bathrooms"), float), _num(d.get("square_footage")),
+                                              d.get("property_type") or None, fresh=bool(d.get("fresh"))))
+    except sources.SourceError as e:
+        return jsonify(error=str(e)), 400
+
+
 @bp.route("/api/market", methods=["POST"])
 def api_market():
     d = request.get_json(silent=True) or {}

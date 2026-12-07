@@ -54,13 +54,15 @@
   <label class="chk"><input type="checkbox" id="fresh"> Skip the 12-hour cache (spends new calls)</label>
   <div class="acts">
     <button class="btn" id="go">Get comps</button>
+    <button class="btn ghost" id="val">Value estimate</button>
     <button class="btn ghost" id="mkt" disabled>ZIP market stats</button>
     <span class="muted" id="msg"></span>
   </div>
-  <p class="muted" style="margin-bottom:0">Leave beds/baths/sq ft blank to use public records. Each new search uses 1 RentCast request and 1 Rentometer QuickView credit.</p>
+  <p class="muted" style="margin-bottom:0">Leave beds/baths/sq ft blank to use public records. Each new search uses 1 RentCast request and 1 Rentometer QuickView credit. Value estimate uses 1 RentCast request.</p>
 </div>
 
 <div id="out"></div>
+<div id="value"></div>
 <div id="market"></div>
 
 <script>
@@ -120,7 +122,7 @@ $('go').onclick = async () => {
     square_footage: $('sqft').value, property_type: $('ptype').value,
     include_rentometer_comps: $('rmcomps').checked, fresh: $('fresh').checked};
   if (!body.address) { $('msg').textContent = 'Enter the full address first.'; return; }
-  $('go').disabled = true; $('msg').textContent = 'Pulling comps…'; $('out').innerHTML = ''; $('market').innerHTML = '';
+  $('go').disabled = true; $('msg').textContent = 'Pulling comps…'; $('out').innerHTML = ''; $('value').innerHTML = ''; $('market').innerHTML = '';
   try {
     const d = await post('/rent-comps/api/compare', body);
     const S = d.sources || {}, E = d.errors || {}, sm = d.summary || {};
@@ -134,6 +136,32 @@ $('go').onclick = async () => {
     $('msg').textContent = '';
   } catch (e) { $('msg').textContent = e.message; }
   $('go').disabled = false;
+};
+
+$('val').onclick = async () => {
+  const body = {address: $('addr').value.trim(), bedrooms: $('beds').value, bathrooms: $('baths').value,
+    square_footage: $('sqft').value, property_type: $('ptype').value, fresh: $('fresh').checked};
+  if (!body.address) { $('msg').textContent = 'Enter the full address first.'; return; }
+  $('val').disabled = true; $('msg').textContent = 'Pulling value estimate…';
+  try {
+    const v = await post('/rent-comps/api/value', body);
+    const s = v.subject || {}, st = v.comp_stats || {};
+    const stale = new Set((st.stale_actives || []).map(x => x.address));
+    const rows = (v.comparables || []).map(c => {
+      const pill = (c.status || '').toLowerCase() === 'active'
+        ? `<span class="pill ${stale.has(c.formattedAddress) ? 'stale' : 'act'}">${stale.has(c.formattedAddress) ? 'Active, stale' : 'Active'}</span>`
+        : `<span class="pill">Off market${c.removedDate ? ' ' + esc(c.removedDate) : ''}</span>`;
+      return `<tr><td class="a">${esc(c.formattedAddress)}${c.listingType && c.listingType !== 'Standard' ? ' <span class="pill">' + esc(c.listingType) + '</span>' : ''}</td><td>${esc(c.bedrooms)}/${esc(c.bathrooms)}</td><td>${c.squareFootage ? c.squareFootage.toLocaleString() : '—'}</td><td><b>${money(c.price)}</b></td><td>${money(c.pricePerSqft)}</td><td>${pill}</td><td>${esc(c.daysOnMarket)}</td><td>${esc(c.distance)} mi</td></tr>`;
+    }).join('');
+    $('value').innerHTML = `<div class="card"><div class="lbl">RentCast value estimate (AVM, internal use)</div>
+      <div class="big">${money(v.value)}</div>
+      <div class="muted">Range ${money(v.value_low)} to ${money(v.value_high)}${v.value_per_sqft ? ' · ' + money(v.value_per_sqft) + '/sq ft' : ''} · ${st.count || 0} sale comps, median ${money(st.median)}${st.median_price_per_sqft ? ' (' + money(st.median_price_per_sqft) + '/sq ft)' : ''}${v.cached ? ' · cached ' + esc(v.fetched_at) : ''}</div>
+      <p class="muted" style="margin:8px 0 0">${esc(s.formattedAddress)}${s.lastSalePrice ? ' · last sold ' + esc(s.lastSaleDate) + ' for ' + money(s.lastSalePrice) : ''}</p>
+      <div class="scroll" style="margin-top:10px"><table><tr><th>Address</th><th>Bd/Ba</th><th>Sq ft</th><th>Price</th><th>$/sq ft</th><th>Status</th><th>DOM</th><th>Dist</th></tr>${rows}</table></div>
+      <p class="muted" style="margin-bottom:0">Automated model from sale listings, not an appraisal. For deal analysis only: in CMAs and listing presentations, show a suggested range from comps and condition, not a value. "Active, stale" = listed 90+ days. Multi-Family values are for the whole building.</p></div>`;
+    $('msg').textContent = '';
+  } catch (e) { $('msg').textContent = e.message; }
+  $('val').disabled = false;
 };
 
 $('mkt').onclick = async () => {

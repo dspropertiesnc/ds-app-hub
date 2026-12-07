@@ -27,6 +27,17 @@ RM = {"address": "1207 16th St, Greensboro, NC 27405", "bedrooms": 3, "baths": "
       "credits_remaining": 4990, "token": "tok123"}
 
 
+VAL = {"price": 152000, "priceRangeLow": 131000, "priceRangeHigh": 173000,
+       "subjectProperty": RC["subjectProperty"],
+       "comparables": [
+           {"formattedAddress": "1500 20th St, Greensboro, NC 27405", "bedrooms": 3, "bathrooms": 1,
+            "squareFootage": 1100, "price": 165000, "status": "Inactive", "listingType": "Standard",
+            "daysOnMarket": 21, "distance": 0.4499, "correlation": 0.93},
+           {"formattedAddress": "1902 Ryan St, Greensboro, NC 27405", "bedrooms": 3, "bathrooms": 1,
+            "squareFootage": 900, "price": 120000, "status": "Active", "listingType": "Foreclosure",
+            "daysOnMarket": 120, "distance": 1.2, "correlation": 0.91}]}
+
+
 class Resp:
     def __init__(self, status, body):
         self.status_code, self._b, self.text = status, body, str(body)
@@ -37,7 +48,7 @@ class Resp:
 def fake_get(url, params=None, headers=None, timeout=None):
     if "rentcast" in url:
         assert headers["X-Api-Key"] == "rc-key"
-        return Resp(200, RC)
+        return Resp(200, VAL if url.endswith("/avm/value") else RC)
     assert headers["Authorization"] == "Bearer rm-key"
     if url.endswith("/summary"):
         return Resp(200, RM)
@@ -87,6 +98,20 @@ class SourceTests(unittest.TestCase):
         sources.rentcast_estimate("1207 16th St, Greensboro, NC 27405", fresh=True)
         self.assertEqual(get.call_count, 2)
 
+    def test_value_estimate(self, get):
+        v = sources.rentcast_value("1207 16th St, Greensboro, NC 27405")
+        self.assertTrue(get.call_args.args[0].endswith("/avm/value"))
+        self.assertEqual((v["value"], v["value_low"], v["value_high"]), (152000, 131000, 173000))
+        self.assertEqual(v["value_per_sqft"], 150)                      # 152000 / 1015
+        self.assertEqual(v["comparables"][0]["pricePerSqft"], 150)      # 165000 / 1100
+        self.assertEqual(v["comparables"][1]["listingType"], "Foreclosure")
+        self.assertEqual(v["comp_stats"]["median_price_per_sqft"], 141)
+        self.assertEqual([s["address"] for s in v["comp_stats"]["stale_actives"]],
+                         ["1902 Ryan St, Greensboro, NC 27405"])        # 120 days >= 90
+        self.assertTrue(sources.rentcast_value("1207 16th St, Greensboro, NC 27405")["cached"])
+        self.assertEqual(get.call_count, 1)
+        self.assertFalse(sources.rentcast_estimate("1207 16th St, Greensboro, NC 27405")["cached"])  # separate cache key
+
     def test_comps_skip_outliers_in_stats(self, get):
         out = sources.compare("1207 16th St, Greensboro, NC 27405", include_rentometer_comps=True)
         self.assertEqual(out["sources"]["rentometer_comps"]["comp_stats"]["median"], 1300)
@@ -125,6 +150,7 @@ class McpTests(unittest.TestCase):
         names = [t["name"] for t in mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]]
         self.assertIn("compare_rent_sources", names)
         self.assertIn("rentometer_comps", names)
+        self.assertIn("rentcast_value_estimate", names)
         bad = mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "nope"}})
         self.assertTrue(bad["result"]["isError"])
 
@@ -135,6 +161,10 @@ class McpTests(unittest.TestCase):
                         "params": {"name": "compare_rent_sources", "arguments": {"address": "1207 16th St, Greensboro, NC 27405"}}})
         self.assertFalse(r["result"]["isError"])
         self.assertIn("1400", r["result"]["content"][0]["text"])
+        v = mcp.handle({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                        "params": {"name": "rentcast_value_estimate", "arguments": {"address": "1207 16th St, Greensboro, NC 27405"}}})
+        self.assertFalse(v["result"]["isError"])
+        self.assertIn("152000", v["result"]["content"][0]["text"])
 
     def test_auth(self):
         self.assertTrue(mcp.authorized("s3cret", ""))
@@ -153,6 +183,8 @@ class AppTests(unittest.TestCase):
         self.assertEqual(c.get("/rent-comps/").status_code, 200)
         self.assertEqual(c.post("/rent-comps/mcp/wrong", json={}).status_code, 401)
         self.assertEqual(c.post("/rent-comps/api/compare", json={}).status_code, 400)
+        self.assertEqual(c.post("/rent-comps/api/value", json={}).status_code, 400)
+        self.assertIn(b'id="val"', c.get("/rent-comps/").data)
         r = c.post("/rent-comps/mcp/s3cret", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         self.assertEqual(r.status_code, 200)
 

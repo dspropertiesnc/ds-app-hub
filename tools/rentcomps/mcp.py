@@ -48,6 +48,24 @@ TOOLS = [
          "days_old": {"type": "integer", "description": "Only comps seen on the market within this many days."},
          "comp_count": {"type": "integer", "description": "5-25, default 15."},
          "fresh": FRESH}}},
+    {"name": "rentcast_value_estimate",
+     "description": "RentCast AVM property value estimate (current market value / ARV) with a low-high range, "
+                    "value per sq ft, subject facts (beds, baths, sqft, year built, last sale) and 5-25 comparable "
+                    "SALE listings with price, $/sqft, status, listing type, days on market, distance and "
+                    "similarity score. For Multi-Family/Apartment it values the whole building. An automated "
+                    "model, not an appraisal: use it for internal deal analysis (flips, cash offers, acquisitions). "
+                    "In client-facing pricing, present a suggested range from comps and condition, never an "
+                    "estimate of value. Costs 1 RentCast request; repeat lookups within 12 hours are free.",
+     "inputSchema": {"type": "object", "required": ["address"], "properties": {
+         "address": ADDR,
+         "bedrooms": {"type": "integer"}, "bathrooms": {"type": "number"},
+         "square_footage": {"type": "integer"},
+         "property_type": {"type": "string", "enum": ["Single Family", "Condo", "Townhouse", "Manufactured",
+                                                       "Multi-Family", "Apartment"]},
+         "max_radius": {"type": "number", "description": "Max comp distance in miles."},
+         "days_old": {"type": "integer", "description": "Only sale comps seen on the market within this many days."},
+         "comp_count": {"type": "integer", "description": "5-25, default 15."},
+         "fresh": FRESH}}},
     {"name": "rentcast_market_stats",
      "description": "RentCast rental market stats for a ZIP code: average/median rent, rent by bedroom count, "
                     "days on market, listing counts and monthly history. Costs 1 RentCast request.",
@@ -114,6 +132,11 @@ def call(name, args):
                                          _int(a.get("square_footage")), a.get("property_type"),
                                          a.get("max_radius"), _int(a.get("days_old")),
                                          _int(a.get("comp_count")) or 15, fresh)
+    if name == "rentcast_value_estimate":
+        return sources.rentcast_value(a.get("address"), _int(a.get("bedrooms")), a.get("bathrooms"),
+                                      _int(a.get("square_footage")), a.get("property_type"),
+                                      a.get("max_radius"), _int(a.get("days_old")),
+                                      _int(a.get("comp_count")) or 15, fresh)
     if name == "rentcast_market_stats":
         return sources.rentcast_market(a.get("zip_code"), _int(a.get("history_months")) or 12, fresh)
     if name == "rentometer_summary":
@@ -141,10 +164,12 @@ def handle(msg):
         if method == "initialize":
             ver = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL
             result = {"protocolVersion": ver, "capabilities": {"tools": {"listChanged": False}},
-                      "serverInfo": {"name": "ds-rent-comps", "title": "D&S Rent Comps", "version": "1.0.0"},
+                      "serverInfo": {"name": "ds-rent-comps", "title": "D&S Rent Comps", "version": "1.1.0"},
                       "instructions": "Doss & Spaulding rent comps from RentCast and Rentometer. Start with "
                                       "compare_rent_sources. Both sources are advertised asking rents, not signed "
-                                      "leases; Rentometer Premium credits (rentometer_comps) are scarce."}
+                                      "leases; Rentometer Premium credits (rentometer_comps) are scarce. For what a "
+                                      "property is worth (ARV, cash offers, acquisitions) use rentcast_value_estimate: "
+                                      "an internal AVM, never presented to clients as an estimate of value."}
         elif method == "ping":
             result = {}
         elif method == "tools/list":
