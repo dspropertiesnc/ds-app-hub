@@ -1,11 +1,15 @@
-"""Make-Ready Inspection — guided walkthrough that produces a repair punchlist.
+"""Make-Ready Inspection: guided walkthrough that produces a Scope of Work.
 
-The punchlist tool is for someone who already knows what needs doing. This one
-prompts item by item, so a less-experienced staff member can walk a property,
-mark each item OK / Needs attention / N/A, add a note and a photo where it
-matters, and have the app write the punchlist from what they flagged.
+Every inspection is saved on the server (persistent disk), so anyone in the
+office can reopen it, add items as the turn goes on, and regenerate the scope.
+
+Flow: setup (what the property has) -> walk every item (OK / Needs attention /
+N/A; flags need a note, quantity and photo; every room needs a wide photo) ->
+mark complete (timestamped; locks the original walk) -> Scope of Work by room
+or by trade. Items found later go in "Added after original scope" so the
+contractor bids them separately.
 """
-import os, re, uuid, json, tempfile
+import os, re, uuid, json, tempfile, threading, datetime, gc
 try:
     import pillow_heif; pillow_heif.register_heif_opener()
 except Exception:
@@ -15,17 +19,29 @@ from werkzeug.utils import secure_filename
 from PIL import Image, ImageOps
 from .. import mailer
 from . import checklist as CL
-from . import structuring
-from ..punchlist import builder as B
+from . import sow
+from . import sow_doc
 
 bp = Blueprint("makeready", __name__, url_prefix="/makeready", template_folder="templates")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOGO = os.path.normpath(os.path.join(HERE, "..", "..", "static", "logo.png"))
-JOBS = os.environ.get("MAKEREADY_TMP", os.path.join(tempfile.gettempdir(), "makeready_jobs"))
-os.makedirs(JOBS, exist_ok=True)
 
-META = {"name": "Make-Ready Inspection", "desc": "Walk the property item by item, flag what needs attention, and get a repair punchlist.",
+
+def _store_dir():
+    if os.environ.get("MAKEREADY_DIR"):
+        return os.environ["MAKEREADY_DIR"]
+    if os.path.isdir("/var/data") and os.access("/var/data", os.W_OK):
+        return "/var/data/makeready"
+    return os.path.join(tempfile.gettempdir(), "makeready")
+
+
+STORE = _store_dir()
+os.makedirs(STORE, exist_ok=True)
+_lock = threading.Lock()
+
+META = {"name": "Make-Ready Inspection",
+        "desc": "Walk the unit item by item to the D&S Turn Standard and get a Scope of Work for bidding.",
         "url": "/makeready/", "group": "Maintenance & Turns", "icon": "\U0001F4CB", "ready": True}
 
 HEX = "0123456789abcdef"
@@ -36,30 +52,246 @@ def _safe_id(s):
     return s if s and all(c in HEX for c in s) and len(s) <= 40 else None
 
 
-def _job_dir(job):
-    d = os.path.join(JOBS, job, "photos")
-    os.makedirs(d, exist_ok=True)
+def _jdir(job):
+    d = os.path.join(STORE, job)
+    os.makedirs(os.path.join(d, "photos"), exist_ok=True)
     return d
 
 
-def _resize_save(fileobj, dst, box=1400, q=82):
-    im = Image.open(fileobj); im = ImageOps.exif_transpose(im); im.thumbnail((box, box))
-    if im.mode in ("RGBA", "P"):
-        im = im.convert("RGB")
-    im.save(dst, "JPEG", quality=q)
+def _pdir(job):
+    return os.path.join(_jdir(job), "photos")
 
 
+def _read_json(path, default):
+    try:
+        with open(path) as fh:
+            return json.load(fh)
+    except Exception:
+        return default
+
+
+def _write_json(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(data, fh)
+    os.replace(tmp, path)
+
+
+def _load(job):
+    return _read_json(os.path.join(STORE, job, "state.json"), None)
+
+
+def _photo_meta(job):
+    return _read_json(os.path.join(STORE, job, "photos.json"), {})
+
+
+# --------------------------------------------------------------------------
+# Pages / checklist
+# --------------------------------------------------------------------------
 @bp.route("/")
 def index():
-    return render_template("makeready.html", profile=CL.PROFILE)
+    return render_template("makeready.html", profile=CL.PROFILE, trades=CL.TRADES)
 
 
 @bp.route("/sections", methods=["POST"])
 def sections():
-    """Given the property profile, return the concrete walkthrough."""
     data = request.get_json(silent=True) or {}
-    secs = CL.build(data.get("profile") or {})
-    return jsonify({"sections": secs, "total": CL.total_items(secs)})
+    prof = data.get("profile") or {}
+    secs = CL.build(prof)
+    return jsonify({"sections": secs, "total": CL.total_items(secs),
+                    "standard": [t for t, _, con in CL.standard_lines(prof) if con]})
+
+
+# --------------------------------------------------------------------------
+# Saved inspections
+# --------------------------------------------------------------------------
+@bp.route("/api/list")
+def api_list():
+    out = []
+    for job in os.listdir(STORE):
+        if not _safe_id(job):
+            continue
+        st = _load(job)
+        if not st or not st.get("started"):
+            continue
+        marks = st.get("marks") or {}
+        total = sum(len(s.get("items", [])) for s in st.get("sections") or [])
+        done = sum(1 for s in st.get("sections") or [] for i in s.get("items", [])
+                   if (marks.get(i["key"]) or {}).get("s") in ("ok", "flag", "na") or sow.covered(i, marks))
+        flags = sum(1 for m in marks.values() if (m or {}).get("s") == "flag")
+        out.append({"job": job, "address": st.get("address") or "(no address)", "inspector": st.get("inspector") or "",
+                    "createdAt": st.get("createdAt"), "updatedAt": st.get("updatedAt"),
+                    "completedAt": st.get("completedAt"), "done": done, "total": total, "flags": flags,
+                    "added": len(st.get("addenda") or []),
+                    "created": sow.fmt_date(st.get("createdAt")), "completed": sow.fmt_ts(st.get("completedAt"))})
+    out.sort(key=lambda r: r.get("updatedAt") or "", reverse=True)
+    return jsonify({"inspections": out[:200]})
+
+
+@bp.route("/api/load/<job>")
+def api_load(job):
+    job = _safe_id(job)
+    st = _load(job) if job else None
+    if not st:
+        return jsonify({"error": "Inspection not found."}), 404
+    return jsonify({"state": st, "photoMeta": _photo_meta(job)})
+
+
+LOCKED_KEYS = ("profile", "sections", "marks", "overview", "custom", "address", "inspector")
+
+
+@bp.route("/api/save", methods=["POST"])
+def api_save():
+    data = request.get_json(silent=True) or {}
+    inc = data.get("state") or {}
+    job = _safe_id(inc.get("job"))
+    if not job:
+        return jsonify({"error": "bad job"}), 400
+    with _lock:
+        cur = _load(job) or {}
+        st = dict(inc)
+        now = sow.now_iso()
+        st["createdAt"] = cur.get("createdAt") or now
+        st["updatedAt"] = now
+        # Completion is stamped by the server only (complete / reopen endpoints).
+        st["completedAt"] = cur.get("completedAt")
+        st["completedBy"] = cur.get("completedBy")
+        st["history"] = cur.get("history") or []
+        st["done"] = cur.get("done") or {}           # check-offs change only through /api/check
+        if cur.get("completedAt"):
+            for k in LOCKED_KEYS:          # the original walk is locked once complete
+                if k in cur:
+                    st[k] = cur[k]
+        # Added items: union by id so two people adding at once don't erase each other.
+        # The server stamps when each was added and keeps the first stamp. Removal = deleted flag.
+        prev = {a.get("id"): a for a in cur.get("addenda") or [] if isinstance(a, dict)}
+        incoming = {a.get("id"): a for a in st.get("addenda") or [] if isinstance(a, dict) and a.get("id")}
+        adds = []
+        for aid in list(prev) + [k for k in incoming if k not in prev]:
+            a = dict(incoming.get(aid) or prev[aid])
+            if (prev.get(aid) or {}).get("deleted"):
+                a["deleted"] = True
+            a["addedAt"] = (prev.get(aid) or {}).get("addedAt") or now
+            adds.append(a)
+        st["addenda"] = adds
+        st.pop("photoMeta", None)
+        _jdir(job)
+        _write_json(os.path.join(STORE, job, "state.json"), st)
+    return jsonify({"ok": True, "createdAt": st["createdAt"], "completedAt": st.get("completedAt"),
+                    "addenda": adds})
+
+
+@bp.route("/api/lines/<job>")
+def api_lines(job):
+    job = _safe_id(job)
+    st = _load(job) if job else None
+    if not st:
+        return jsonify({"error": "not found"}), 404
+    ls = sow.checklist_lines(st)
+    return jsonify({"lines": ls, "done": sum(1 for l in ls if l["done"]), "total": len(ls)})
+
+
+@bp.route("/api/check", methods=["POST"])
+def api_check():
+    """Follow-up check-off: one line at a time, so two people can work the list at once."""
+    data = request.get_json(silent=True) or {}
+    job = _safe_id(data.get("job"))
+    lid = str(data.get("line") or "")[:120]
+    if not job or not lid:
+        return jsonify({"error": "bad request"}), 400
+    with _lock:
+        st = _load(job)
+        if not st:
+            return jsonify({"error": "not found"}), 404
+        done = st.setdefault("done", {})
+        if data.get("done"):
+            done[lid] = {"at": sow.now_iso(), "by": (data.get("by") or "")[:60]}
+        else:
+            done.pop(lid, None)
+        _write_json(os.path.join(STORE, job, "state.json"), st)
+    d = done.get(lid)
+    return jsonify({"ok": True, "done": d, "doneLabel": ("%s%s" % (sow.fmt_ts(d["at"]), (" by " + d["by"]) if d["by"] else "")) if d else ""})
+
+
+@bp.route("/api/complete", methods=["POST"])
+def api_complete():
+    data = request.get_json(silent=True) or {}
+    job = _safe_id(data.get("job"))
+    with _lock:
+        st = _load(job) if job else None
+        if not st:
+            return jsonify({"error": "Save the inspection first."}), 404
+        miss = sow.missing(st)
+        if miss:
+            return jsonify({"error": "Not finished yet.", "missing": miss}), 400
+        if not st.get("completedAt"):
+            st["completedAt"] = sow.now_iso()
+            st["completedBy"] = (data.get("by") or st.get("inspector") or "")[:60]
+            st.setdefault("history", []).append({"at": st["completedAt"], "event": "completed", "by": st["completedBy"]})
+            _write_json(os.path.join(STORE, job, "state.json"), st)
+    return jsonify({"ok": True, "completedAt": st["completedAt"], "completed": sow.fmt_ts(st["completedAt"])})
+
+
+@bp.route("/api/reopen", methods=["POST"])
+def api_reopen():
+    data = request.get_json(silent=True) or {}
+    job = _safe_id(data.get("job"))
+    with _lock:
+        st = _load(job) if job else None
+        if not st:
+            return jsonify({"error": "not found"}), 404
+        if st.get("completedAt"):
+            st.setdefault("history", []).append({"at": sow.now_iso(), "event": "reopened",
+                                                 "by": (data.get("by") or "")[:60],
+                                                 "was_completed": st["completedAt"]})
+            st["completedAt"] = None
+            st["completedBy"] = None
+            _write_json(os.path.join(STORE, job, "state.json"), st)
+    return jsonify({"ok": True})
+
+
+# --------------------------------------------------------------------------
+# Photos (timestamped)
+# --------------------------------------------------------------------------
+def _exif_taken(img):
+    try:
+        ex = img.getexif()
+        raw = ex.get_ifd(0x8769).get(36867) or ex.get(306)
+        if raw:
+            d = datetime.datetime.strptime(str(raw).strip(), "%Y:%m:%d %H:%M:%S")
+            if sow.TZ:
+                d = d.replace(tzinfo=sow.TZ)
+            return d.astimezone(datetime.timezone.utc).isoformat(timespec="seconds")
+    except Exception:
+        pass
+    return None
+
+
+def _resize_save(fileobj, dst, box=1400, q=80):
+    with Image.open(fileobj) as src:
+        taken = _exif_taken(src)
+        if src.format == "JPEG":
+            src.draft("RGB", (box * 2, box * 2))
+        im = ImageOps.exif_transpose(src)
+        im.thumbnail((box, box))
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        im.save(dst, "JPEG", quality=q)
+        im.close()
+    gc.collect()
+    return taken
+
+
+def _client_taken(ms):
+    """file.lastModified from the phone (capture time for camera shots)."""
+    try:
+        t = datetime.datetime.fromtimestamp(int(ms) / 1000, datetime.timezone.utc)
+    except Exception:
+        return None
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if now - datetime.timedelta(days=730) < t < now + datetime.timedelta(minutes=10):
+        return t.isoformat(timespec="seconds")
+    return None
 
 
 @bp.route("/upload", methods=["POST"])
@@ -71,12 +303,18 @@ def upload():
     if not f or not f.filename:
         return jsonify({"error": "no file"}), 400
     pid = uuid.uuid4().hex[:12]
-    dst = os.path.join(_job_dir(job), pid + ".jpg")
+    dst = os.path.join(_pdir(job), pid + ".jpg")
     try:
-        _resize_save(f.stream, dst)
+        exif_taken = _resize_save(f.stream, dst)
     except Exception as e:
         return jsonify({"error": "bad image: %s" % e}), 400
-    return jsonify({"id": pid})
+    uploaded = sow.now_iso()
+    taken = exif_taken or _client_taken(request.form.get("taken")) or uploaded
+    with _lock:
+        meta = _photo_meta(job)
+        meta[pid] = {"taken": taken, "uploaded": uploaded}
+        _write_json(os.path.join(STORE, job, "photos.json"), meta)
+    return jsonify({"id": pid, "taken": taken, "label": sow.fmt_ts(taken)})
 
 
 @bp.route("/photo/<job>/<pid>")
@@ -84,72 +322,47 @@ def photo(job, pid):
     job = _safe_id(job); pid = _safe_id(pid)
     if not job or not pid:
         abort(404)
-    path = os.path.join(_job_dir(job), pid + ".jpg")
+    path = os.path.join(STORE, job, "photos", pid + ".jpg")
     if not os.path.exists(path):
         abort(404)
-    return send_file(path, mimetype="image/jpeg")
+    return send_file(path, mimetype="image/jpeg", max_age=86400)
+
+
+# --------------------------------------------------------------------------
+# Scope of Work
+# --------------------------------------------------------------------------
+def _doc_name(st, by):
+    safe = secure_filename(st.get("address") or "") or "property"
+    return "%s Scope of Work%s.docx" % (safe, " by Trade" if by == "trade" else "")
 
 
 @bp.route("/generate", methods=["POST"])
 def generate():
-    job = _safe_id(request.form.get("job"))
-    if not job:
-        return jsonify({"error": "bad job"}), 400
-    address = (request.form.get("address") or "Property").strip()[:75]
-    access = (request.form.get("access") or "").strip()[:100]
-    inspector = (request.form.get("inspector") or "").strip()[:60]
-    extra = (request.form.get("notes") or "").strip()[:2000]
-    try:
-        flags = json.loads(request.form.get("flags") or "[]")
-    except Exception:
-        flags = []
-    if not isinstance(flags, list) or not flags:
-        return jsonify({"error": "Nothing was flagged, so there is no punchlist to build. "
-                                 "If the property really is ready, no document is needed."}), 400
+    data = request.get_json(silent=True) or request.form
+    job = _safe_id(data.get("job"))
+    by = "trade" if data.get("by") == "trade" else "room"
+    st = _load(job) if job else None
+    if not st:
+        return jsonify({"error": "Inspection not found. Save it first."}), 404
+    if not st.get("completedAt"):
+        return jsonify({"error": "Mark the inspection complete first."}), 400
+    doc, n = sow.build_doc(st, _pdir(job), _photo_meta(job), by=by)
+    out = os.path.join(_jdir(job), _doc_name(st, by))
+    sow_doc.build(doc, out, logo_path=LOGO)
+    return jsonify({"job": job, "by": by, "url": "download/%s/%s" % (job, by), **n})
 
-    pdir = _job_dir(job)
-    clean, interior_photos, exterior_photos = [], [], []
-    for f in flags:
-        if not isinstance(f, dict):
-            continue
-        zone = "Exterior" if f.get("zone") == "Exterior" else "Interior"
-        room = (f.get("room") or "General").strip()[:80]
-        label = (f.get("label") or "").strip()[:160]
-        note = (f.get("note") or "").strip()[:600]
-        if not label:
-            continue
-        clean.append({"zone": zone, "room": room, "label": label, "note": note})
-        for pid in (f.get("photos") or [])[:8]:
-            pid = _safe_id(pid)
-            if not pid:
-                continue
-            path = os.path.join(pdir, pid + ".jpg")
-            if not os.path.exists(path):
-                continue
-            caption = "%s — %s" % (room, label)
-            (exterior_photos if zone == "Exterior" else interior_photos).append((path, caption))
 
-    if not clean:
-        return jsonify({"error": "Nothing was flagged, so there is no punchlist to build."}), 400
-
-    spec, mode = structuring.make_spec(address, clean, interior_photos, exterior_photos,
-                                       extra_notes=extra, inspector=inspector, access=access)
-    jd = os.path.join(JOBS, job)
-    safe = secure_filename(address) or "punchlist"
-    docx_path = os.path.join(jd, "%s Punchlist.docx" % safe)
-    B.build(spec, docx_path, photo_dir=pdir, logo_path=LOGO)
-    try:
-        with open(os.path.join(jd, "meta.json"), "w") as fh:
-            json.dump({"address": address}, fh)
-    except Exception:
-        pass
-    return jsonify({"job": job, "mode": mode,
-                    "flagged": len(clean),
-                    "photos": len(interior_photos) + len(exterior_photos),
-                    "sections": [{"name": s["name"],
-                                  "subs": [{"name": ss["name"], "count": len(ss.get("items", []))}
-                                           for ss in s.get("subsections", [])],
-                                  "photos": len(s.get("photos", []))} for s in spec["sections"]]})
+@bp.route("/download/<job>/<by>")
+def download(job, by):
+    job = _safe_id(job)
+    st = _load(job) if job else None
+    if not st:
+        return "Not found", 404
+    by = "trade" if by == "trade" else "room"
+    path = os.path.join(STORE, job, _doc_name(st, by))
+    if not os.path.exists(path):
+        return "Generate the Scope of Work first.", 404
+    return send_file(path, as_attachment=True)
 
 
 def _valid_email(e):
@@ -167,6 +380,7 @@ EMAIL_TARGETS = {
 @bp.route("/email", methods=["POST"])
 def email():
     job = _safe_id(request.form.get("job"))
+    by = "trade" if request.form.get("by") == "trade" else "room"
     target = request.form.get("target")
     if target == "custom":
         to = (request.form.get("to") or "").strip()
@@ -175,42 +389,19 @@ def email():
         recipients = [to]
     else:
         recipients = EMAIL_TARGETS.get(target)
-    if not job or not recipients:
+    st = _load(job) if job else None
+    if not st or not recipients:
         return jsonify({"error": "Bad request."}), 400
-    jd = os.path.join(JOBS, job)
-    if not os.path.isdir(jd):
-        return jsonify({"error": "Punchlist not found. Generate it again."}), 404
-    docx = next((os.path.join(jd, fn) for fn in os.listdir(jd) if fn.endswith(".docx")), None)
-    if not docx:
-        return jsonify({"error": "Punchlist file not found."}), 404
-    address = (request.form.get("address") or "").strip()[:75]
-    if not address:
-        try:
-            address = json.load(open(os.path.join(jd, "meta.json"))).get("address") or ""
-        except Exception:
-            address = ""
-    address = address or "the property"
-    inspector = (request.form.get("inspector") or "").strip()[:60]
-    body = "Attached is the unit turn punchlist for %s, built from a make-ready inspection%s.\n\n" \
-           "Generated via the Doss & Spaulding tools hub." % (
-               address, (" by %s" % inspector) if inspector else "")
+    path = os.path.join(STORE, job, _doc_name(st, by))
+    if not os.path.exists(path):
+        return jsonify({"error": "Generate the Scope of Work first."}), 404
+    address = st.get("address") or "the property"
+    body = ("Attached is the Scope of Work for %s, built from a make-ready inspection%s.\n\n"
+            "Generated via the Doss & Spaulding tools hub." % (
+                address, (" by %s" % st["inspector"]) if st.get("inspector") else ""))
     try:
-        mailer.send(recipients, "Unit Turn Punchlist — %s" % address, body, docx,
+        mailer.send(recipients, "Scope of Work: %s" % address, body, path,
                     from_addr=os.getenv("PUNCHLIST_FROM") or os.getenv("SMTP_FROM"))
     except Exception as e:
         return jsonify({"error": str(e)}), 502
     return jsonify({"ok": True, "sent_to": recipients})
-
-
-@bp.route("/download/<job>/<fmt>")
-def download(job, fmt):
-    job = _safe_id(job)
-    if not job:
-        return "Not found", 404
-    jd = os.path.join(JOBS, job)
-    if not os.path.isdir(jd):
-        return "Not found", 404
-    for fn in os.listdir(jd):
-        if fmt == "docx" and fn.endswith(".docx"):
-            return send_file(os.path.join(jd, fn), as_attachment=True)
-    return "Not found", 404
