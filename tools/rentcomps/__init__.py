@@ -5,8 +5,9 @@
 
 The RentCast and Rentometer API keys live only in Render env vars (see sources.py).
 """
-from flask import Blueprint, request, jsonify, render_template, Response
-from . import sources, mcp
+import os, tempfile, uuid
+from flask import Blueprint, request, jsonify, render_template, Response, send_file
+from . import sources, mcp, report
 
 bp = Blueprint("rentcomps", __name__, url_prefix="/rent-comps", template_folder="templates")
 
@@ -53,6 +54,22 @@ def api_value():
                                               d.get("property_type") or None, fresh=bool(d.get("fresh"))))
     except sources.SourceError as e:
         return jsonify(error=str(e)), 400
+
+
+@bp.route("/api/report", methods=["POST"])
+def api_report():
+    """PDF of the results already on the page (sent back by the browser), so it spends no API calls."""
+    d = request.get_json(silent=True) or {}
+    path = os.path.join(tempfile.gettempdir(), "rentcomps_%s.pdf" % uuid.uuid4().hex[:12])
+    try:
+        report.build_pdf(d, path)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    kind = "Rental Market Analysis" if d.get("owner_facing") else "Rent Comps"
+    name = "%s - %s.pdf" % (kind, report.safe_name(d.get("address")))
+    resp = send_file(path, as_attachment=True, download_name=name, mimetype="application/pdf")
+    resp.call_on_close(lambda: os.path.exists(path) and os.remove(path))
+    return resp
 
 
 @bp.route("/api/market", methods=["POST"])

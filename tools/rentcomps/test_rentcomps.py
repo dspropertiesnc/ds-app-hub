@@ -185,8 +185,42 @@ class AppTests(unittest.TestCase):
         self.assertEqual(c.post("/rent-comps/api/compare", json={}).status_code, 400)
         self.assertEqual(c.post("/rent-comps/api/value", json={}).status_code, 400)
         self.assertIn(b'id="val"', c.get("/rent-comps/").data)
+        self.assertIn(b'id="dl"', c.get("/rent-comps/").data)
         r = c.post("/rent-comps/mcp/s3cret", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         self.assertEqual(r.status_code, 200)
+
+    @mock.patch.object(sources.requests, "get", side_effect=fake_get)
+    def test_report_pdf(self, get):
+        import app as hub
+        sources._cache.clear()
+        c = hub.app.test_client()
+        addr = "1207 16th St, Greensboro, NC 27405"
+        cmp_ = c.post("/rent-comps/api/compare", json={"address": addr}).get_json()
+        val = c.post("/rent-comps/api/value", json={"address": addr}).get_json()
+        calls = get.call_count
+        r = c.post("/rent-comps/api/report", json={"address": addr, "compare": cmp_, "value": val})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.data.startswith(b"%PDF"))
+        self.assertIn("Rent Comps - 1207 16th St.pdf", r.headers["Content-Disposition"])
+        self.assertEqual(get.call_count, calls)                       # report spends no API calls
+        r.close()
+        from pypdf import PdfReader
+        import io
+        def text(resp):
+            return " ".join(p.extract_text() for p in PdfReader(io.BytesIO(resp.data)).pages)
+        r = c.post("/rent-comps/api/report", json={"address": addr, "compare": cmp_, "value": val})
+        t = text(r); r.close()
+        self.assertIn("RentCast", t)
+        self.assertIn("152,000", t)
+        r = c.post("/rent-comps/api/report", json={"address": addr, "compare": cmp_, "value": val,
+                                                   "owner_facing": True, "prepared_for": "Ann Hardee"})
+        self.assertIn("Rental Market Analysis", r.headers["Content-Disposition"])
+        t = text(r); r.close()
+        for banned in ("RentCast", "Rentometer", "152,000", "Value estimate", "last sold"):
+            self.assertNotIn(banned, t)
+        self.assertIn("Ann Hardee", t)
+        self.assertEqual(c.post("/rent-comps/api/report", json={}).status_code, 400)
+        self.assertEqual(c.post("/rent-comps/api/report", json={"value": val, "owner_facing": True}).status_code, 400)
 
     def test_connector_skips_team_password(self):
         import app as hub
