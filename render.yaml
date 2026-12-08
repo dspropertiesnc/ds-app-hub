@@ -18,7 +18,7 @@ services:
     disk:
       name: ds-tools-data
       mountPath: /var/data
-      sizeGB: 1
+      sizeGB: 20         # raised Dec 2026 for make-ready inspection photos (disks can grow, never shrink)
     envVars:
       - key: ANTHROPIC_API_KEY
         sync: false
