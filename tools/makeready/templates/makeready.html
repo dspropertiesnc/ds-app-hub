@@ -189,6 +189,7 @@
 
   <button class="btn" id="startbtn">Start the walkthrough</button>
   <button class="btn ghost" id="setupback">Back</button>
+  <div class="cleararea hide" id="setuparchive"><button class="clearbtn archivebtn">Remove this inspection from the saved list (archive)</button></div>
   <div class="tip"><b>Before you start:</b> turn the oven on to 350&deg;, start the dishwasher, and set the thermostat to cool so it's had 10+ minutes when you reach those items. Bring a thermometer, an outlet tester and the SmartKey rekey tool.</div>
 </section>
 
@@ -264,6 +265,7 @@
 
   <div class="cleararea">
     <button class="clearbtn" id="reopenbtn">Reopen the walkthrough (removes the completed stamp)</button>
+    <button class="clearbtn archivebtn" style="margin-top:8px">Remove from the saved list (archive)</button>
   </div>
   <button class="btn ghost" id="donehome">All inspections</button>
 </section>
@@ -343,7 +345,7 @@ $('newbtn').onclick=()=>{ state=blank(); state.inspector=me(); pm={}; fillSetup(
 $('setupback').onclick=()=>{ show('home'); loadList(); };
 
 /* ---------- setup ---------- */
-function fillSetup(){ $('address').value=state.address||''; $('inspector').value=state.inspector||''; $('access').value=state.access||''; renderProfile(); }
+function fillSetup(){ $('setuparchive').classList.toggle('hide',!state.started); $('address').value=state.address||''; $('inspector').value=state.inspector||''; $('access').value=state.access||''; renderProfile(); }
 function renderProfile(){
   const box=$('profilerows'); box.innerHTML='';
   PROFILE.forEach(p=>{
@@ -672,9 +674,12 @@ $('furemain').onchange=loadFollowup;
 let draft=null;
 function renderAdd(){
   const rs=$('a-room'); rs.innerHTML='';
-  (state.sections||[]).forEach(s=>{ const o=document.createElement('option'); o.value=s.zone+'|'+s.name; o.textContent=s.name; rs.appendChild(o); });
+  (state.sections||[]).filter(s=>s.id!=='whole').forEach(s=>{ const o=document.createElement('option'); o.value=s.zone+'|'+s.name; o.textContent=s.name; rs.appendChild(o); });
   ['Interior|Whole unit','Exterior|Exterior (general)'].forEach(v=>{ const o=document.createElement('option'); o.value=v; o.textContent=v.split('|')[1]; rs.appendChild(o); });
   if(!draft) draft={id:newId(10),task:'',trade:'Handyman',q:1,pr:0,tc:false,p:[],n:''};
+  // keep the chosen area when the form redraws (tag taps, photo uploads)
+  if(draft.where && [...rs.options].some(o=>o.value===draft.where)) rs.value=draft.where; else draft.where=rs.value;
+  rs.onchange=()=>{ draft.where=rs.value; };
   const ts=$('a-trade'); ts.innerHTML=''; TRADES.forEach(t=>{ const o=document.createElement('option'); o.value=t; o.textContent=t; if(draft.trade===t) o.selected=true; ts.appendChild(o); });
   ts.onchange=()=>{ draft.trade=ts.value; };
   $('a-task').value=draft.task; $('a-task').oninput=()=>{ draft.task=$('a-task').value; };
@@ -695,8 +700,9 @@ function renderAdd(){
 $('a-save').onclick=async()=>{
   if(!(draft.task||'').trim()){ alert('Describe what needs to be done.'); return; }
   if(pending>0){ alert('Hang on, photos are still saving.'); return; }
-  const [zone,room]=$('a-room').value.split('|');
-  state.addenda.push(Object.assign({},draft,{task:draft.task.trim(),zone,room,by:me()||'',trade:$('a-trade').value}));
+  const [zone,room]=(draft.where||$('a-room').value).split('|');
+  const a=Object.assign({},draft,{task:draft.task.trim(),zone,room,by:me()||'',trade:$('a-trade').value}); delete a.where;
+  state.addenda.push(a);
   draft=null; save(); await syncNow(); renderAdd();
   alert('Added. Regenerate the Scope of Work to include it.');
 };
@@ -706,6 +712,13 @@ $('reopenbtn').onclick=async()=>{
   state.completedAt=null; save(); show('walk'); renderWalk();
 };
 $('donehome').onclick=()=>{ show('home'); loadList(); };
+document.querySelectorAll('.archivebtn').forEach(b=>b.onclick=async()=>{
+  if(!confirm('Remove "'+(state.address||'this inspection')+'" from the saved list? Nothing is deleted; it can be restored if needed.')) return;
+  try{ const r=await fetch('api/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job:state.job,archived:true,by:me()})});
+       if(!r.ok) throw new Error(); }catch(e){ alert('Could not archive: check your connection.'); return; }
+  try{ localStorage.removeItem(LS); }catch(e){}
+  state=blank(); show('home'); loadList();
+});
 
 /* ---------- boot ---------- */
 (function boot(){

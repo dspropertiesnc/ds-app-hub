@@ -112,7 +112,7 @@ def api_list():
         if not _safe_id(job):
             continue
         st = _load(job)
-        if not st or not st.get("started"):
+        if not st or not st.get("started") or st.get("archived"):
             continue
         marks = st.get("marks") or {}
         total = sum(len(s.get("items", [])) for s in st.get("sections") or [])
@@ -158,6 +158,7 @@ def api_save():
         st["completedBy"] = cur.get("completedBy")
         st["history"] = cur.get("history") or []
         st["done"] = cur.get("done") or {}           # check-offs change only through /api/check
+        st["archived"] = cur.get("archived") or False  # only /api/archive changes this
         if cur.get("completedAt"):
             for k in LOCKED_KEYS:          # the original walk is locked once complete
                 if k in cur:
@@ -179,6 +180,22 @@ def api_save():
         _write_json(os.path.join(STORE, job, "state.json"), st)
     return jsonify({"ok": True, "createdAt": st["createdAt"], "completedAt": st.get("completedAt"),
                     "addenda": adds})
+
+
+@bp.route("/api/archive", methods=["POST"])
+def api_archive():
+    """Hide an inspection from the saved list. Nothing is deleted (archived=false restores it)."""
+    data = request.get_json(silent=True) or {}
+    job = _safe_id(data.get("job"))
+    with _lock:
+        st = _load(job) if job else None
+        if not st:
+            return jsonify({"error": "not found"}), 404
+        st["archived"] = bool(data.get("archived", True))
+        st.setdefault("history", []).append({"at": sow.now_iso(), "event": "archived" if st["archived"] else "restored",
+                                             "by": (data.get("by") or "")[:60]})
+        _write_json(os.path.join(STORE, job, "state.json"), st)
+    return jsonify({"ok": True, "archived": st["archived"]})
 
 
 @bp.route("/api/lines/<job>")
