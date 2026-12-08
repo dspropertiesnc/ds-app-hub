@@ -154,6 +154,14 @@ wf = {"whole:" + CL._slug("Flooring needs replacing throughout (type and rooms i
 assert not any("carpet" in t for t in con({"carpet": True}, wf))
 assert not any("HVAC" in t for t in con({"central_hvac": False}))
 
+# archive hides it from the list (and a stale save can't un-archive it); restore brings it back
+c.post("/makeready/api/archive", json={"job": job, "archived": True})
+assert job not in [x["job"] for x in c.get("/makeready/api/list").get_json()["inspections"]]
+c.post("/makeready/api/save", json={"state": state})
+assert job not in [x["job"] for x in c.get("/makeready/api/list").get_json()["inspections"]]
+c.post("/makeready/api/archive", json={"job": job, "archived": False})
+assert job in [x["job"] for x in c.get("/makeready/api/list").get_json()["inspections"]]
+
 # reopen clears the stamp
 c.post("/makeready/api/reopen", json={"job": job, "by": "John"})
 assert not c.get("/makeready/api/load/" + job).get_json()["state"]["completedAt"]
