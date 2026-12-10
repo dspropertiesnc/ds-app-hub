@@ -128,10 +128,10 @@ def generate():
             parts.append(f"{label}: {val}")
     user_prompt = "\n".join(parts)
     try:
-        message = claude_model.create(client, MODEL, max_tokens=512,
+        message = claude_model.create(client, MODEL, max_tokens=2000,
                                           system=SYSTEM_PROMPT,
                                           messages=[{"role": "user", "content": user_prompt}])
-        raw = message.content[0].text.strip()
+        raw = "".join(b.text for b in message.content if getattr(b, "type", "") == "text").strip()
     except Exception as e:
         return jsonify({"detail": f"Generation failed: {e}"}), 502
     headline, description = "", raw
