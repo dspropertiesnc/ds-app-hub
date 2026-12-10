@@ -1,4 +1,5 @@
 import os
+from .. import claude_model
 from flask import Blueprint, request, jsonify, render_template, send_from_directory
 
 bp = Blueprint("listings", __name__, url_prefix="/listings", template_folder="templates")
@@ -9,7 +10,7 @@ ASSETS = os.path.join(HERE, "assets")
 META = {"name": "Listing Description Generator", "desc": "Turn property details into a polished listing headline + description.",
         "url": "/listings/", "group": "Marketing", "icon": "\U0001F3E0", "ready": True}
 
-MODEL = os.getenv("LISTING_MODEL", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929"))
+MODEL = claude_model.configured("LISTING_MODEL")  # None = newest Sonnet (tools/claude_model.py)
 
 QUALIFICATIONS = (
     "\nQualification Requirements:\n"
@@ -127,7 +128,7 @@ def generate():
             parts.append(f"{label}: {val}")
     user_prompt = "\n".join(parts)
     try:
-        message = client.messages.create(model=MODEL, max_tokens=512,
+        message = claude_model.create(client, MODEL, max_tokens=512,
                                           system=SYSTEM_PROMPT,
                                           messages=[{"role": "user", "content": user_prompt}])
         raw = message.content[0].text.strip()

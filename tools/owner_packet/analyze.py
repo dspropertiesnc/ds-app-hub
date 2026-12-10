@@ -4,8 +4,9 @@ Returns the same JSON shape the editor's normalize() expects, so the review scre
 exactly like the claude.ai version did. Also writes the short owner explanation on request.
 """
 import os, re, json, base64
+from .. import claude_model
 
-MODEL = os.getenv("OWNER_PACKET_MODEL", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6"))
+MODEL = claude_model.configured("OWNER_PACKET_MODEL")  # None = newest Sonnet
 
 EXAMPLES = """Examples of the tone:
 "The closest matches are two houses on Drakestone Ct, a quarter mile away, built the same year and renting for $1,850 and $1,950. This home is a bit smaller than most nearby comps, which keeps the estimate just under the neighborhood average."
@@ -72,7 +73,7 @@ def analyze(files, hint=""):
                                                          "data": base64.b64encode(data).decode()}})
     content.append({"type": "text", "text": ("The team says the subject property is: %s\n" % hint if hint else "")
                     + "Build the JSON as specified."})
-    msg = _client().messages.create(model=MODEL, max_tokens=6000, system=SYSTEM,
+    msg = claude_model.create(_client(), MODEL, max_tokens=6000, system=SYSTEM,
                                     messages=[{"role": "user", "content": content}])
     raw = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
     out = _parse_json(raw)
@@ -137,6 +138,6 @@ def redraft(d):
               "the range. Friendly and factual, no hype, no dashes as punctuation. Reply with only the sentences.\n%s\nComps:\n%s\nAutomated estimates:\n%s") % (
         _money(d.get("recLow")), _money(d.get("recHigh")), d.get("street", "this home"), d.get("beds", "?"),
         d.get("baths", "?"), d.get("sqft", "?"), d.get("type", "home"), d.get("year", "?"), EXAMPLES, comps, ests)
-    msg = _client().messages.create(model=MODEL, max_tokens=400, messages=[{"role": "user", "content": prompt}])
+    msg = claude_model.create(_client(), MODEL, max_tokens=400, messages=[{"role": "user", "content": prompt}])
     text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text").strip()
     return re.sub(r'^"|"$', "", text)

@@ -4,6 +4,7 @@ subsections, cleaned wording, clarifying notes, and 'completed' flags.
 Uses the Anthropic API when ANTHROPIC_API_KEY is set; otherwise a simple parser
 handles typed text (images require the API)."""
 import os, json, datetime, base64, io
+from .. import claude_model
 try:
     import pillow_heif; pillow_heif.register_heif_opener()
 except Exception:
@@ -162,8 +163,8 @@ def structure_checklist(raw_text, image_paths=None):
         elif image_paths:
             user_text="Typed notes:\n"+user_text+"\n\nAlso include everything from the checklist photo(s) above."
         content.append({"type":"text","text":user_text or "(no input)"})
-        msg=client.messages.create(
-            model=os.environ.get("PUNCHLIST_MODEL","claude-sonnet-4-6"),
+        msg=claude_model.create(client,
+            claude_model.configured("PUNCHLIST_MODEL"),
             max_tokens=4000, system=SYSTEM,
             messages=[{"role":"user","content":content}],
         )

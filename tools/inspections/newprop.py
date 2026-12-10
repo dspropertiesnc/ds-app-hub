@@ -21,11 +21,11 @@ overwrite a value already in Rentvine still waits for review).
 """
 import os, io, re, json, base64, datetime, urllib.request, urllib.error
 from . import rentcheck, rv, store, rules
+from .. import claude_model
 
 TEMPLATE_RX = re.compile(r"new\s+(vacant|occupied)\s+property", re.I)
 PDF_WAIT_HOURS = int(os.getenv("NEWPROP_PDF_WAIT_HOURS", "48"))
-MODEL = os.getenv("INSPECTIONS_EXTRACT_MODEL") or os.getenv("INSPECTIONS_CHAT_MODEL") or \
-    os.getenv("ANTHROPIC_MODEL") or "claude-sonnet-4-6"
+MODEL = claude_model.configured("INSPECTIONS_EXTRACT_MODEL", "INSPECTIONS_CHAT_MODEL")  # None = newest Sonnet
 UNIT_FIELD_OBJECT = 6          # custom-field object type for units
 FIELDS = ["Filter 1 Size", "Filter 1 Location", "Filter 2 Size", "Filter 2 Location", "Filter 3 Size",
           "Filter 3 Location", "Water Shutoff Location"]
@@ -221,7 +221,7 @@ def extract(address, template, completed, answer_rows, pdf_bytes=None):
     content.append({"type": "text", "text": PROMPT.format(address=address, template=template,
                                                           completed=completed, answers=lines)})
     client = anthropic.Anthropic()
-    msg = client.messages.create(model=MODEL, max_tokens=4000, tools=[EXTRACT_TOOL],
+    msg = claude_model.create(client, MODEL, max_tokens=4000, tools=[EXTRACT_TOOL],
                                  tool_choice={"type": "tool", "name": "record_property_data"},
                                  messages=[{"role": "user", "content": content}])
     for block in msg.content:

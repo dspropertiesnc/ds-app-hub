@@ -47,7 +47,17 @@ python app.py                               # http://localhost:5000
 - Cost: free Render instance + ~a cent or two of Anthropic usage per generation.
 
 ## Listing generator model
-The listing tool uses `ANTHROPIC_MODEL` (default `claude-sonnet-4-5-20250929`); override with `LISTING_MODEL` if needed.
+The listing tool runs on the newest Claude Sonnet (see "Claude model" below); pin one with `LISTING_MODEL` if needed.
+
+### Claude model
+
+Every tool that calls Claude goes through `tools/claude_model.py`. With no model variable set, it asks
+Anthropic's Models API for the newest Claude Sonnet on the account (cached for 6 hours), so the hub moves
+to new models on its own and a retired model can't break a tool. To pin one, set `ANTHROPIC_MODEL` (all
+tools) or a tool's own variable (`LISTING_MODEL`, `PUNCHLIST_MODEL`, `RENEWALS_MODEL`, `OWNER_PACKET_MODEL`,
+`CONTRACT_MODEL`, `EVICTION_MODEL`, `INSPECTIONS_CHAT_MODEL`, `INSPECTIONS_EXTRACT_MODEL`). If a pinned model
+is retired, the call retries on the newest Sonnet and logs `[claude_model]`. `CLAUDE_MODEL_FAMILY`
+(default `claude-sonnet`) switches the family it tracks, e.g. `claude-opus`.
 
 ## Email buttons (punchlist)
 The punchlist "Email a copy" buttons send the generated .docx as an attachment. Configure SMTP:
@@ -149,7 +159,7 @@ The old quick picks (+5/10/15%, a third of the gap) are still there after the ru
   `RENTVINE_GOV_RENT_ACCOUNT`). If Rentvine doesn't return lease rent, the field is left blank and
   flagged, and staff type it in from the lease; hand edits are labeled as such. First live run: open `/renewals/api/rentvine/lease/<leaseID>/fields` to see
   the field names Rentvine returns and confirm the rent mapping. Leases are cached for 10 minutes.
-- `extract.py` sends the PDFs to Claude (`RENEWALS_MODEL`, default `claude-sonnet-4-6`): comps are
+- `extract.py` sends the PDFs to Claude (`RENEWALS_MODEL`, default: newest Sonnet): comps are
   merged across reports, outliers flagged, range rounded to $25. Everything stays editable.
 - `builder.py` draws the PDF (summary page + one page per property, same design as the Munish
   handout) and writes the email draft. The dark-box text on each property page writes itself from the
@@ -171,7 +181,7 @@ analysis, who we are, process, what we handle, pricing, guarantees & FAQ, next s
   don't show up, so add those by hand. If every home picked has a tenant, the packet switches to
   "Skip the rental analysis" (services and pricing only, no placement fee).
 - **Rental analysis**: upload each home's Zillow / RentRange / Rentometer / Rentfinder PDFs; Claude
-  (`OWNER_PACKET_MODEL`, default `claude-sonnet-4-6`) drafts the estimates, comps (leased vs asking + month),
+  (`OWNER_PACKET_MODEL`, default: newest Sonnet) drafts the estimates, comps (leased vs asking + month),
   the recommended range and the owner explanation. Everything is editable on the review screen.
 - **Saved packets**: every packet autosaves to SQLite (`OWNER_PACKETS_DB`, default next to `RENEWALS_DB`
   on the Render disk) and is listed at `/owner-packet/`.

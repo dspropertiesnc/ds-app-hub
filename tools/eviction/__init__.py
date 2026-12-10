@@ -6,13 +6,14 @@ except Exception:
 from flask import Blueprint, request, jsonify, render_template, send_file, abort
 from werkzeug.utils import secure_filename
 from . import builder, casecalc
+from .. import claude_model
 
 bp = Blueprint("eviction", __name__, url_prefix="/eviction", template_folder="templates")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 JOBS = os.environ.get("EVICTION_TMP", os.path.join(tempfile.gettempdir(), "eviction_jobs"))
 os.makedirs(JOBS, exist_ok=True)
-MODEL = os.getenv("EVICTION_MODEL", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6"))
+MODEL = claude_model.configured("EVICTION_MODEL")  # None = newest Sonnet
 
 META = {"name": "Eviction Prep Packet",
         "desc": "Upload the case documents; get a courtroom quick-reference card and full prep binder.",
@@ -139,7 +140,7 @@ def build():
     try:
         from anthropic import Anthropic
         client = Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-        msg = client.messages.create(model=MODEL, max_tokens=8000, system=SYSTEM,
+        msg = claude_model.create(client, MODEL, max_tokens=8000, system=SYSTEM,
                                       messages=[{"role": "user", "content": media + [
                                           {"type": "text", "text": "Extract the case facts as specified."}]}])
         raw = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text").strip()
