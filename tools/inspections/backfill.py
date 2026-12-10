@@ -26,6 +26,7 @@ interrupted run back up.
 import copy, datetime, json, os, re, threading, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 from . import rentcheck, rv, store, newprop
+from .. import claude_model
 
 FIELDS = newprop.FIELDS
 CORE_FIELDS = ["Filter 1 Size", "Filter 1 Location", "Water Shutoff Location"]
@@ -440,7 +441,7 @@ def read_inspection(insp, extra):
     msg = None
     for attempt in range(4):
         try:
-            msg = client.messages.create(model=newprop.MODEL, max_tokens=4000, tools=[_tool(extra)],
+            msg = claude_model.create(client, newprop.MODEL, max_tokens=4000, tools=[_tool(extra)],
                                          tool_choice={"type": "tool", "name": "record_property_data"},
                                          messages=[{"role": "user", "content": content}])
             break

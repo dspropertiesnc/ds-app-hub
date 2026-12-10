@@ -5,6 +5,7 @@ except Exception:
     pass
 from flask import Blueprint, request, jsonify, render_template, send_file, abort
 from werkzeug.utils import secure_filename
+from .. import claude_model
 
 bp = Blueprint("contracts", __name__, url_prefix="/contracts", template_folder="templates")
 
@@ -12,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LOGO = os.path.normpath(os.path.join(HERE, "..", "..", "static", "logo.png"))
 JOBS = os.environ.get("CONTRACT_TMP", os.path.join(tempfile.gettempdir(), "contract_jobs"))
 os.makedirs(JOBS, exist_ok=True)
-MODEL = os.getenv("CONTRACT_MODEL", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6"))
+MODEL = claude_model.configured("CONTRACT_MODEL")  # None = newest Sonnet
 
 META = {"name": "Contract Term Extractor", "desc": "Upload a lease or management agreement; pull out fees, dates, and filled-in terms.",
         "url": "/contracts/", "group": "Leasing & Contracts", "icon": "\U0001F4C4", "ready": True}
@@ -135,7 +136,7 @@ Remove anything not actually in the contract. Keep values terse and exact. Outpu
 def _verify(client, media, draft):
     try:
         c = list(media) + [{"type": "text", "text": "DRAFT SUMMARY TO AUDIT AND CORRECT:\n" + json.dumps(draft, ensure_ascii=False)}]
-        msg = client.messages.create(model=MODEL, max_tokens=8000, system=VERIFY_SYSTEM,
+        msg = claude_model.create(client, MODEL, max_tokens=8000, system=VERIFY_SYSTEM,
                                      messages=[{"role": "user", "content": c}])
         corrected = _parse_json(_text_of(msg))
         if isinstance(corrected, dict) and corrected.get("sections"):
@@ -178,7 +179,7 @@ def extract():
         from anthropic import Anthropic
         client = Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
         c1 = list(media) + [{"type": "text", "text": "Extract the terms from the contract above as specified."}]
-        msg = client.messages.create(model=MODEL, max_tokens=8000, system=SYSTEM,
+        msg = claude_model.create(client, MODEL, max_tokens=8000, system=SYSTEM,
                                       messages=[{"role": "user", "content": c1}])
         data = _parse_json(_text_of(msg))
         data = _verify(client, media, data)   # second-pass audit of fees/dates/splits

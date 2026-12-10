@@ -22,8 +22,6 @@ services:
     envVars:
       - key: ANTHROPIC_API_KEY
         sync: false
-      - key: PUNCHLIST_MODEL
-        value: claude-sonnet-4-6
       - key: APP_PASSWORD
         sync: false          # shared team password. SET THIS: unset = anyone with the URL can use every tool.
       - key: SECRET_KEY

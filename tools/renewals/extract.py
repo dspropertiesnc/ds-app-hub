@@ -5,8 +5,9 @@ The source names (Zillow etc.) are kept for the team's reference in the editor o
 They never reach the owner PDF or the email draft.
 """
 import os, re, json, base64
+from .. import claude_model
 
-MODEL = os.getenv("RENEWALS_MODEL", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6"))
+MODEL = claude_model.configured("RENEWALS_MODEL")  # None = newest Sonnet
 
 SYSTEM = """You read residential rent comparable reports for ONE subject property and return strict JSON.
 Reports may be Rentometer, RentRange "Rental Property Analysis", Zillow "Rent Zestimate Report", or similar.
@@ -79,7 +80,7 @@ def extract(files, hint=""):
     content.append({"type": "text", "text": "Subject property: %s\nExtract as specified." % (hint or "see reports")})
     from anthropic import Anthropic
     client = Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-    msg = client.messages.create(model=MODEL, max_tokens=8000, system=SYSTEM,
+    msg = claude_model.create(client, MODEL, max_tokens=8000, system=SYSTEM,
                                  messages=[{"role": "user", "content": content}])
     raw = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
     return clean(_parse_json(raw))

@@ -6,8 +6,9 @@ say yes first: the tools take confirm=true and the instructions tell Claude to a
 """
 import os, json, datetime
 from . import mcp, movein, store
+from .. import claude_model
 
-MODEL = os.getenv("INSPECTIONS_CHAT_MODEL", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6"))
+MODEL = claude_model.configured("INSPECTIONS_CHAT_MODEL")  # None = newest Sonnet
 MAX_ROUNDS = 8
 
 EXTRA_TOOLS = [
@@ -196,7 +197,7 @@ def chat(history, author=""):
         raise ValueError("Send a message first.")
     actions = []
     for _ in range(MAX_ROUNDS):
-        resp = client.messages.create(model=MODEL, max_tokens=1500, system=_system(), tools=_tools(), messages=msgs)
+        resp = claude_model.create(client, MODEL, max_tokens=1500, system=_system(), tools=_tools(), messages=msgs)
         msgs.append({"role": "assistant", "content": [b.model_dump(exclude_none=True) for b in resp.content]})
         uses = [b for b in resp.content if b.type == "tool_use"]
         if resp.stop_reason != "tool_use" or not uses:
