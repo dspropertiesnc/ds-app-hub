@@ -138,6 +138,6 @@ def redraft(d):
               "the range. Friendly and factual, no hype, no dashes as punctuation. Reply with only the sentences.\n%s\nComps:\n%s\nAutomated estimates:\n%s") % (
         _money(d.get("recLow")), _money(d.get("recHigh")), d.get("street", "this home"), d.get("beds", "?"),
         d.get("baths", "?"), d.get("sqft", "?"), d.get("type", "home"), d.get("year", "?"), EXAMPLES, comps, ests)
-    msg = claude_model.create(_client(), MODEL, max_tokens=400, messages=[{"role": "user", "content": prompt}])
+    msg = claude_model.create(_client(), MODEL, max_tokens=1500, messages=[{"role": "user", "content": prompt}])
     text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text").strip()
     return re.sub(r'^"|"$', "", text)
