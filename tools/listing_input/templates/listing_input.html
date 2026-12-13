@@ -42,6 +42,7 @@
   .emailrow{display:flex;flex-wrap:wrap;gap:8px}
   .emailbtn{flex:1 1 45%;background:#fff;color:var(--accent-dark);border:1.5px solid var(--accent);border-radius:10px;padding:11px 8px;font-weight:600;font-size:13px;cursor:pointer}
   .emailbtn:disabled{opacity:.6}.emailbtn.sent{background:var(--accent);color:#fff}
+  .emailbtn.inputbtn{flex:1 1 100%}.emailbtn small{display:block;font-weight:500;font-size:11px;opacity:.8;margin-top:2px}
   .customrow{display:flex;gap:8px;margin-top:8px}
   .customrow input{flex:1 1 60%}.customrow .emailbtn{flex:0 0 90px}
   .warn{background:#fbf3e2;border:1px solid #e6cfa0;color:#7a5b1a;padding:10px;border-radius:8px;font-size:12.5px;margin-bottom:10px}
@@ -216,6 +217,7 @@ document.getElementById('go').onclick=async()=>{
     html+='<div><b>'+esc(d.address)+'</b> &middot; '+d.filled+' fields captured</div>';
     html+='<div class="dl"><a href="download/'+d.job+'">Download PDF</a></div>';
     html+='<div class="emailhead">Send to</div><div class="emailrow">'
+        + '<button class="emailbtn inputbtn" data-t="input">input@dspropertiesnc.com<small>Starts Rentvine + MLS entry</small></button>'
         + '<button class="emailbtn" data-t="admin">admin@dspropertiesnc.com</button>'
         + '<button class="emailbtn" data-t="support">support@dspropertiesnc.com</button>'
         + '<button class="emailbtn" data-t="info">info@dspropertiesnc.com</button>'
