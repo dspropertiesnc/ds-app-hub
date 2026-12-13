@@ -1,0 +1,76 @@
+"""Boom read-only client checks (Boom is mocked at boom._http).
+
+Run: python -m unittest tools.rvapi.test_boom
+"""
+import os, unittest
+from unittest import mock
+
+os.environ["BOOM_ACCESS_KEY"] = "ak"
+os.environ["BOOM_SECRET_KEY"] = "sk"
+from tools.rvapi import boom, mcp
+
+
+class Fake:
+    def __init__(self, expire_first=False):
+        self.calls, self.n_auth, self.expire_first = [], 0, expire_first
+
+    def __call__(self, method, url, body=None, token=None):
+        self.calls.append((method, url, body, token))
+        if url.endswith("/authenticate"):
+            self.n_auth += 1
+            assert body == {"access_key": "ak", "secret_key": "sk"}
+            return 200, {"data": {"token": "t%d" % self.n_auth}}
+        if self.expire_first and token == "t1":
+            return 401, "expired"
+        if "/verifications/" in url:
+            return 200, {"data": {"report": {"ssn": "123-45-6789", "score": 712, "note": "SSN 123-45-6789 on file",
+                                             "bank_account_number": "998877", "dob": "1990-01-01"}}}
+        return 200, {"data": [{"id": 9, "status": "submitted"}], "meta": {"page": 1}}
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        boom._tok.update(value=None, at=0)
+
+    def test_auth_list_and_masking(self):
+        f = Fake()
+        with mock.patch.object(boom, "_http", f):
+            apps = boom.list_applications(1, 5, status="submitted")
+            rep = boom.get_verification(9, "12", "ver_3")
+        self.assertEqual(apps["data"][0]["id"], 9)
+        get = [c for c in f.calls if c[0] == "GET"]
+        self.assertIn("/partner/v1/applications?", get[0][1])
+        self.assertIn("status=submitted", get[0][1])
+        self.assertEqual(get[0][3], "t1")
+        self.assertEqual(f.n_auth, 1, "token is cached")
+        r = rep["data"]["report"]
+        self.assertEqual(r["ssn"], "[masked]")
+        self.assertEqual(r["bank_account_number"], "[masked]")
+        self.assertEqual(r["note"], "SSN [masked SSN] on file")
+        self.assertEqual(r["score"], 712)
+        self.assertEqual(r["dob"], "1990-01-01")
+
+    def test_reauth_on_401(self):
+        f = Fake(expire_first=True)
+        with mock.patch.object(boom, "_http", f):
+            out = boom.get_application(9)
+        self.assertEqual(f.n_auth, 2)
+        self.assertEqual(out["data"][0]["id"], 9)
+
+    def test_read_only_paths(self):
+        for bad in ("../x", "https://evil.com/a", "/applications/1?x=1", "/a b"):
+            with self.assertRaises(ValueError):
+                boom.get(bad)
+        names = [t["name"] for t in mcp.TOOLS]
+        self.assertFalse([n for n in names if n.startswith("boom_") and any(w in n for w in ("approve", "reject", "decline", "cancel"))])
+        self.assertFalse(any(c[0] != "GET" for c in []))
+
+    def test_not_configured_message(self):
+        with mock.patch.dict(os.environ, {"BOOM_ACCESS_KEY": "", "BOOM_SECRET_KEY": ""}):
+            with self.assertRaises(RuntimeError) as cm:
+                boom.list_applications()
+        self.assertIn("BOOM_ACCESS_KEY", str(cm.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()
