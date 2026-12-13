@@ -145,6 +145,32 @@
   .tcb{font-size:10px;font-weight:800;color:#5a3d12;border:1px solid #5a3d12;border-radius:4px;padding:0 4px;margin-left:4px;white-space:nowrap}
   .fgroup{font-size:12px;font-weight:700;color:var(--accent-dark);margin-top:14px;text-transform:uppercase;letter-spacing:.04em}
   .addcard{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:12px}
+  .phbtns{display:flex;gap:8px;flex-wrap:wrap}
+  .phbtns .addph{border-style:solid}
+  .phbtns .addph.lib{background:#fff;border-style:dashed}
+  /* add a room or area */
+  .sheetbg{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:40;display:flex;align-items:flex-end;justify-content:center}
+  .sheet{background:#fff;width:100%;max-width:660px;max-height:86vh;overflow:auto;border-radius:16px 16px 0 0;padding:16px 16px 28px}
+  .sheet h3{margin:0 0 2px;font-size:17px}
+  .sheet .opt{display:block;width:100%;text-align:left;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:8px;font-size:15px;font-weight:600;color:#222;cursor:pointer}
+  .sheet .opt small{display:block;font-weight:400;color:var(--gray);font-size:12px;margin-top:2px}
+  .sheet .grp{font-size:12px;font-weight:700;color:var(--accent-dark);margin-top:16px;text-transform:uppercase;letter-spacing:.04em}
+  /* multi-shot camera */
+  .cam{position:fixed;inset:0;background:#000;z-index:50;display:flex;flex-direction:column}
+  .cam video{flex:1;width:100%;min-height:0;object-fit:contain;background:#000}
+  .camtop{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:14px 16px;color:#fff;font-size:14px;font-weight:600;background:linear-gradient(rgba(0,0,0,.55),transparent)}
+  .camtop button{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:18px;padding:7px 13px;font-size:13px;font-weight:700}
+  .camtop button.on{background:#ffd54a;color:#222}
+  .cambar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px 26px;background:#000}
+  .camthumbs{display:flex;gap:6px;flex:1;overflow:hidden;min-width:0}
+  .camthumbs img{width:44px;height:44px;object-fit:cover;border-radius:6px;border:1px solid #444;flex:0 0 auto}
+  .camshot{width:74px;height:74px;border-radius:50%;background:#fff;border:5px solid #888;flex:0 0 auto;cursor:pointer}
+  .camshot:active{transform:scale(.94)}
+  .camdone{flex:1;text-align:right}
+  .camdone button{background:var(--accent);color:#fff;border:0;border-radius:11px;padding:12px 18px;font-size:15px;font-weight:700}
+  .camflash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .18s;z-index:51}
+  .camflash.go{opacity:.7;transition:none}
+  .cam.hide,.sheetbg.hide{display:none}
 </style>
 </head>
 <body>
@@ -208,6 +234,7 @@
     <button class="next" id="nextbtn">Next</button>
   </div>
   <select class="jump" id="jump"></select>
+  <button class="addbtn" id="addarea">+ Add a room or area (another bedroom, bath, level, sunroom&hellip;)</button>
   <button class="btn ghost" id="tofinish" style="margin-top:12px">Finish &rarr; check what's left</button>
 </section>
 
@@ -271,6 +298,24 @@
 </section>
 
 </main>
+
+<div id="areasheet" class="sheetbg hide"><div class="sheet">
+  <h3>Add a room or area</h3>
+  <div class="hint">It's added to this walk with its own checks. Everything you've already checked stays.</div>
+  <div id="areaopts"></div>
+  <button class="btn ghost" id="areacancel">Cancel</button>
+</div></div>
+
+<div id="cam" class="cam hide">
+  <video id="camv" playsinline muted autoplay></video>
+  <div class="camtop"><span id="camcount">0 photos</span><button id="camtorch" type="button" class="hide">Light</button></div>
+  <div class="cambar">
+    <div class="camthumbs" id="camthumbs"></div>
+    <button class="camshot" id="camshot" type="button" aria-label="Take photo"></button>
+    <div class="camdone"><button id="camdone" type="button">Done</button></div>
+  </div>
+</div>
+<div class="camflash" id="camflash"></div>
 
 <script>
 const LS='mr_state_v2', LSME='mr_me';
@@ -368,6 +413,13 @@ function renderProfile(){
     }
     box.appendChild(row);
   });
+  (state.profile.extra_areas||[]).forEach((a,i)=>{
+    const row=document.createElement('div'); row.className='prow';
+    const lab=document.createElement('span'); lab.textContent='Added area: '+a.name; row.appendChild(lab);
+    const rm=document.createElement('button'); rm.type='button'; rm.className='clearbtn'; rm.style.width='auto'; rm.textContent='Remove';
+    rm.onclick=()=>{ if(confirm('Remove "'+a.name+'" from this inspection? Its answers are dropped when you rebuild.')){ state.profile.extra_areas.splice(i,1); renderProfile(); } };
+    row.appendChild(rm); box.appendChild(row);
+  });
 }
 $('startbtn').onclick=async()=>{
   state.address=$('address').value.trim(); state.inspector=$('inspector').value.trim(); state.access=$('access').value.trim();
@@ -378,7 +430,9 @@ $('startbtn').onclick=async()=>{
   try{
     const r=await fetch('sections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:state.profile})});
     const j=await r.json();
-    state.sections=j.sections; state.idx=0; state.started=true;
+    const curId=state.sections&&state.sections[state.idx]?state.sections[state.idx].id:null;
+    state.sections=j.sections; state.started=true;
+    const ki=curId?state.sections.findIndex(x=>x.id===curId):-1; state.idx=ki>=0?ki:0;
     show('walk'); renderWalk(); save(); syncNow();
   }catch(e){ alert('Could not build the checklist: '+e.message); }
   b.disabled=false; b.textContent='Start the walkthrough';
@@ -415,19 +469,25 @@ let uploading={};
 function photoBox(list, owner, rerender){
   // list: array of photo ids (mutated). owner: unique string for the "Saving…" counter.
   const w=document.createElement('div');
-  const lab=document.createElement('label'); lab.className='addph'; lab.textContent='+ Add photo';
+  const btns=document.createElement('div'); btns.className='phbtns';
   const inp=document.createElement('input'); inp.type='file'; inp.accept='image/*'; inp.multiple=true; inp.style.display='none';
-  const iid='f_'+owner.replace(/[^a-z0-9]/gi,'_'); inp.id=iid; lab.setAttribute('for',iid);
+  const iid='f_'+owner.replace(/[^a-z0-9]/gi,'_'); inp.id=iid;
   inp.addEventListener('change',async e=>{
-    const fs=[...e.target.files]; e.target.value=''; let failed=0;
-    for(const f of fs){
-      uploading[owner]=(uploading[owner]||0)+1; pending++; rerender();
-      try{ list.push(await uploadOne(f)); save(); }catch(err){ failed++; }
-      uploading[owner]--; pending--; rerender();
-    }
+    const fs=[...e.target.files]; e.target.value='';
+    const failed=(await Promise.all(fs.map(f=>queuePhoto(list,owner,rerender,f)))).filter(ok=>!ok).length;
     if(failed) alert(failed+' photo'+(failed>1?'s':'')+' did not upload. Check your signal and add '+(failed>1?'them':'it')+' again.');
   });
-  w.appendChild(lab); w.appendChild(inp);
+  if(CAM_OK){
+    // The in-page camera stays open for as many shots as you need (no reload between photos).
+    const cb=document.createElement('button'); cb.type='button'; cb.className='addph'; cb.textContent='\u{1F4F7} Take photos';
+    cb.onclick=()=>openCam(list,owner,rerender);
+    const lib=document.createElement('label'); lib.className='addph lib'; lib.textContent='+ From library'; lib.setAttribute('for',iid);
+    btns.appendChild(cb); btns.appendChild(lib);
+  }else{
+    const lab=document.createElement('label'); lab.className='addph'; lab.textContent='+ Add photo'; lab.setAttribute('for',iid);
+    btns.appendChild(lab);
+  }
+  btns.appendChild(inp); w.appendChild(btns);
   const ph=document.createElement('div'); ph.className='phs';
   list.forEach((pid,i)=>{
     const c=document.createElement('div'); c.className='ph';
@@ -441,6 +501,123 @@ function photoBox(list, owner, rerender){
   w.appendChild(ph);
   return w;
 }
+/* Uploads run one at a time per photo spot, in the order taken, while you keep shooting. */
+const upChain={};
+function queuePhoto(list, owner, rerender, file){
+  uploading[owner]=(uploading[owner]||0)+1; pending++; rerender();
+  const run=async()=>{
+    let ok=true;
+    try{ list.push(await uploadOne(file)); save(); }catch(err){ ok=false; }
+    uploading[owner]--; pending--; rerender();
+    return ok;
+  };
+  const p=(upChain[owner]||Promise.resolve()).then(run, run);
+  upChain[owner]=p.catch(()=>{});
+  return p;
+}
+
+/* ---------- multi-shot camera ---------- */
+const CAM_OK=!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.isSecureContext);
+let camStream=null, camCtx=null, camTorch=false;
+async function openCam(list, owner, rerender){
+  try{
+    camStream=await navigator.mediaDevices.getUserMedia({audio:false,
+      video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}}});
+  }catch(e){
+    alert('The camera is blocked for this site. In Safari tap the "aA" (or page menu) > Website Settings > Camera > Allow, then try again. You can still use "From library".');
+    return;
+  }
+  camCtx={list,owner,rerender,n:0,failed:0,pend:[]};
+  const v=$('camv'); v.srcObject=camStream; try{ await v.play(); }catch(e){}
+  $('camthumbs').innerHTML=''; $('camcount').textContent='0 photos'; camTorch=false;
+  const tr=camStream.getVideoTracks()[0]; let caps={}; try{ caps=tr.getCapabilities?tr.getCapabilities():{}; }catch(e){}
+  $('camtorch').classList.toggle('hide',!caps.torch); $('camtorch').classList.remove('on');
+  $('cam').classList.remove('hide'); document.body.style.overflow='hidden';
+}
+function closeCam(){
+  if(camStream){ camStream.getTracks().forEach(t=>t.stop()); camStream=null; }
+  $('camv').srcObject=null; $('cam').classList.add('hide'); document.body.style.overflow='';
+  const ctx=camCtx; camCtx=null;
+  if(ctx&&ctx.pend.length) Promise.all(ctx.pend).then(r=>{ const f=r.filter(ok=>!ok).length;
+    if(f) alert(f+' photo'+(f>1?'s':'')+' did not upload. Check your signal and take '+(f>1?'them':'it')+' again.'); });
+}
+$('camshot').onclick=()=>{
+  const v=$('camv'); if(!camCtx||!v.videoWidth) return;
+  const k=Math.min(1, MAX_SIDE/Math.max(v.videoWidth,v.videoHeight));
+  const c=document.createElement('canvas'); c.width=Math.round(v.videoWidth*k); c.height=Math.round(v.videoHeight*k);
+  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  const fl=$('camflash'); fl.classList.add('go'); requestAnimationFrame(()=>requestAnimationFrame(()=>fl.classList.remove('go')));
+  if(navigator.vibrate) navigator.vibrate(20);
+  const ctx=camCtx, now=Date.now();
+  c.toBlob(b=>{
+    if(!b) return;
+    const f=new File([b],'photo-'+now+'.jpg',{type:'image/jpeg',lastModified:now});
+    ctx.n++; $('camcount').textContent=ctx.n+' photo'+(ctx.n>1?'s':'');
+    const t=document.createElement('img'); t.src=URL.createObjectURL(b); const th=$('camthumbs'); th.insertBefore(t,th.firstChild);
+    while(th.children.length>6) th.removeChild(th.lastChild);
+    ctx.pend.push(queuePhoto(ctx.list,ctx.owner,ctx.rerender,f));
+  },'image/jpeg',0.85);
+};
+$('camdone').onclick=closeCam;
+$('camtorch').onclick=async()=>{
+  if(!camStream) return; camTorch=!camTorch;
+  try{ await camStream.getVideoTracks()[0].applyConstraints({advanced:[{torch:camTorch}]}); $('camtorch').classList.toggle('on',camTorch); }
+  catch(e){ camTorch=false; $('camtorch').classList.add('hide'); }
+};
+// Locking the phone or switching apps turns the camera off (saves battery); photos already taken keep uploading.
+document.addEventListener('visibilitychange',()=>{ if(document.hidden&&camStream) closeCam(); });
+
+/* ---------- add a room or area during the walk ---------- */
+const AREA_BOOLS=['dining','den','fireplace','sliding_doors','back_door','laundry','dishwasher','disposal','fridge',
+  'garage','basement','utility','patio','shed','fence','carpet','central_hvac','crawlspace'];
+function profField(k){ return PROFILE.find(p=>p.key===k); }
+function openAreaSheet(){
+  const box=$('areaopts'); box.innerHTML='';
+  const grp=t=>{ const g=document.createElement('div'); g.className='grp'; g.textContent=t; box.appendChild(g); };
+  const opt=(title,sub,fn)=>{ const b=document.createElement('button'); b.type='button'; b.className='opt';
+    b.innerHTML=esc(title)+(sub?'<small>'+esc(sub)+'</small>':''); b.onclick=fn; box.appendChild(b); };
+  const pr=state.profile;
+  grp('More of what this unit has');
+  [['bedrooms','Another bedroom'],['bathrooms','Another bathroom'],['levels','Another finished level']].forEach(([k,t])=>{
+    const f=profField(k); const n=pr[k]|0;
+    if(n<f.max) opt(t,'Now '+n+(k==='levels'?'. Adds smoke & CO detector checks for that level.':''),()=>addArea(()=>{ pr[k]=n+1; }));
+  });
+  const off=AREA_BOOLS.filter(k=>profField(k)&&!pr[k]);
+  if(off.length){ grp('Turn on something the setup said it doesn\'t have');
+    off.forEach(k=>opt(profField(k).label,'',()=>addArea(()=>{ pr[k]=true; }))); }
+  grp('Anything else');
+  opt('Other room or area (you name it)','Sunroom, office, second den... Gets the standard room checks.',()=>{
+    const name=(prompt('Name this area (e.g. "Sunroom" or "Bonus room over garage")')||'').trim().slice(0,40);
+    if(!name) return;
+    addArea(()=>{ (pr.extra_areas=pr.extra_areas||[]).push({id:newId(8),name}); });
+  });
+  opt('Change the property details','Fix a count or remove something (goes back to the setup page).',()=>{ closeAreaSheet(); fillSetup(); show('setup'); });
+  $('areasheet').classList.remove('hide');
+}
+function closeAreaSheet(){ $('areasheet').classList.add('hide'); }
+async function rebuild(keepId){
+  const r=await fetch('sections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:state.profile})});
+  const j=await r.json(); if(!r.ok||!j.sections) throw new Error(j.error||'could not rebuild');
+  const before=new Set((state.sections||[]).map(x=>x.id));
+  state.sections=j.sections;
+  const added=state.sections.findIndex(x=>!before.has(x.id));
+  const kept=state.sections.findIndex(x=>x.id===keepId);
+  return {added, kept};
+}
+async function addArea(change){
+  const snap=JSON.stringify(state.profile); const cur=(state.sections[state.idx]||{}).id;
+  change(); closeAreaSheet(); badge('Adding…');
+  try{
+    const {added,kept}=await rebuild(cur);
+    state.idx=added>=0?added:Math.max(0,kept);
+    save(); renderWalk(); window.scrollTo(0,0);
+    if(added<0) alert('Added. Its checks were folded into the areas you already have.');
+  }catch(e){ state.profile=JSON.parse(snap); badge('Not added: no connection',true); alert('Could not add it: check your signal and try again.'); }
+}
+$('addarea').onclick=openAreaSheet;
+$('areacancel').onclick=closeAreaSheet;
+$('areasheet').onclick=e=>{ if(e.target===$('areasheet')) closeAreaSheet(); };
+
 function fmtTs(iso){ if(!iso) return ''; try{ const d=new Date(iso); return d.toLocaleString('en-US',{month:'numeric',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}); }catch(e){ return ''; } }
 
 /* ---------- shared bits for flagged / added items ---------- */
