@@ -1,6 +1,7 @@
 import os, hmac, hashlib, time, datetime
 from flask import Flask, render_template, request, session, redirect, url_for, jsonify, send_from_directory
 from tools import memlog
+from tools.inspections import pipeline as _inspections_pipeline
 from tools.punchlist import bp as punchlist_bp, META as PUNCHLIST_META
 from tools.makeready import bp as makeready_bp, META as MAKEREADY_META
 from tools.listings import bp as listings_bp, META as LISTINGS_META
@@ -32,7 +33,10 @@ app.config.update(
     SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")),     # HTTPS-only cookie on Render
 )
 
-memlog.start()   # one "[mem]" line in the Render logs every MEMLOG_MINUTES (default 15)
+# Background threads (memory log, inspections scheduler) start on the first request in each
+# worker, never at import. On Render the gunicorn master also imports this file; a thread there
+# is never recycled, so the hourly inspections work piled up in it (~11 MB/hour) and every new
+# worker forked from it started bigger, until a worker swap went over 512 MB (Dec 3, 6, 13).
 
 app.register_blueprint(punchlist_bp)
 app.register_blueprint(makeready_bp)
@@ -55,6 +59,12 @@ TOOL_GROUPS = [
     {"group": "Accounting", "items": [INVOICES_META]},
     {"group": "New Business", "items": [OWNER_PACKET_META]},
 ]
+
+@app.before_request
+def start_background():
+    # Cheap after the first call in a process: both functions return at once once started there.
+    memlog.start()           # one "[mem]" line in the Render logs every MEMLOG_MINUTES (default 15)
+    _inspections_pipeline.start_scheduler()
 
 @app.before_request
 def gate():

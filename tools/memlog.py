@@ -66,14 +66,15 @@ def snapshot():
     return "[mem] pid=%d %s | %s | threads=%d" % (os.getpid(), head, procs, threading.active_count())
 
 
-_started = False
+_started_pid = None
 
 
 def start():
-    global _started
-    if _started:
+    """Start the logging thread in this process (once per process: a forked worker gets its own)."""
+    global _started_pid
+    if _started_pid == os.getpid():
         return
-    _started = True
+    _started_pid = os.getpid()
     try:
         minutes = float(os.getenv("MEMLOG_MINUTES", "15") or 15)
     except ValueError:
