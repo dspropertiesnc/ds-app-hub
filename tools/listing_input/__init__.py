@@ -21,7 +21,6 @@ EMAIL_TARGETS = {
     "input": ["input@dspropertiesnc.com"],
     "admin": ["admin@dspropertiesnc.com"],
     "support": ["support@dspropertiesnc.com"],
-    "info": ["info@dspropertiesnc.com"],
 }
 
 def _valid_email(e):
