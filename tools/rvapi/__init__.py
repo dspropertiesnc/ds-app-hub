@@ -13,7 +13,7 @@ bp = Blueprint("rvapi", __name__, url_prefix="/rentvine")
 
 
 @bp.route("/mcp", methods=["GET", "POST", "DELETE"])
-@bp.route("/mcp/<token>", methods=["GET", "POST", "DELETE"])
+@bp.route("/mcp/<path:token>", methods=["GET", "POST", "DELETE"])  # Render-generated tokens can contain "/"
 def mcp_endpoint(token=None):
     if not mcp.authorized(token, request.headers.get("Authorization", "")):
         return jsonify({"error": "unauthorized"}), 401
