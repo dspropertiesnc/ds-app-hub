@@ -14,6 +14,7 @@ from tools.screening_calc import bp as screening_calc_bp, META as SCREENING_CALC
 from tools.invoices import bp as invoices_bp, META as INVOICES_META
 from tools.inspections import bp as inspections_bp, META as INSPECTIONS_META, SCHEDULE_META, APPOINTMENTS_META
 from tools.rentcomps import bp as rentcomps_bp, META as RENTCOMPS_META
+from tools.rvapi import bp as rvapi_bp
 
 app = Flask(__name__)
 APP_PASSWORD = os.environ.get("APP_PASSWORD")  # unset = open (local/dev)
@@ -50,6 +51,7 @@ app.register_blueprint(screening_calc_bp)
 app.register_blueprint(invoices_bp)
 app.register_blueprint(inspections_bp)
 app.register_blueprint(rentcomps_bp)
+app.register_blueprint(rvapi_bp)
 
 # ---- Tool registry, grouped by workflow. Add a card here for each new tool. ----
 TOOL_GROUPS = [
@@ -79,6 +81,8 @@ def gate():
         return
     if p.startswith("/rent-comps/mcp"):    # Claude connector: checks its own token (tools/rentcomps/mcp.py)
         return
+    if p.startswith("/rentvine/mcp") or p.startswith("/rentvine/upload/"):
+        return                             # D&S Rentvine connector + its one-time upload links (tools/rvapi)
     if p.startswith("/inspections/visit/"):   # tenants' appointment link: the unguessable token is the key
         return
     if request.method == "POST" or "/generate" in p or "/download" in p:

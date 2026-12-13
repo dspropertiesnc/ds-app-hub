@@ -1,0 +1,223 @@
+"""D&S Rentvine connector checks. No network: Rentvine is mocked at client._once.
+
+Run: python -m unittest tools.rvapi.test_rvapi
+"""
+import os, io, json, base64, tempfile, unittest
+from unittest import mock
+
+TMP = tempfile.mkdtemp()
+os.environ["RVAPI_DB"] = os.path.join(TMP, "rvapi.json")
+os.environ["RENTVINE_MCP_TOKEN"] = "tok-test"
+os.environ["HUB_PUBLIC_URL"] = "https://tools.example.com"
+os.environ.setdefault("APP_PASSWORD", "pw")
+
+from tools.rvapi import client, mcp
+from tools.renewals import rentvine as base
+
+
+class FakeRV:
+    """Records calls; answers like Rentvine."""
+    def __init__(self, fail_approve=0):
+        self.calls = []
+        self.next_bill = 5001
+        self.fail_approve = fail_approve
+
+    def __call__(self, method, path, params=None, body=None, content_type="application/json"):
+        self.calls.append((method, path, params, body, content_type))
+        if method == "POST" and path == "/accounting/bills":
+            bid = self.next_bill
+            self.next_bill += 1
+            return 200, {"bill": {"billID": bid, "reference": body.get("reference")}}
+        if method == "POST" and path.endswith("/approve"):
+            if self.fail_approve:
+                self.fail_approve -= 1
+                return 500, "server error"
+            return 200, {"bill": {"billID": int(path.split("/")[3]), "isApproved": True}}
+        if method == "GET" and path.startswith("/accounting/bills/"):
+            return 200, {"bill": {"billID": int(path.split("/")[3])}}
+        if method == "POST" and path == "/files":
+            return 200, {"file": {"fileID": 777, "name": "x"}}
+        if method == "GET" and path == "/accounting/bills":
+            return 200, []
+        return 404, "not found"
+
+    def posts(self, path):
+        return [c for c in self.calls if c[0] == "POST" and c[1] == path]
+
+
+BILL = {"idempotency_key": "gmail-abc", "payee_contact_id": 321, "bill_date": "2026-12-10", "date_due": "2026-12-24",
+        "reference": "INV-88", "description": "1401 - plumbing repair #INV-88", "work_order_id": 9001,
+        "charges": [{"ledger_id": 960, "charge_account_id": 37, "amount": "$1,250.5",
+                     "description": "Plumbing repair"},
+                    {"ledger_id": 960, "charge_account_id": 41, "amount": 25, "description": "Project Oversight Fee"}]}
+
+
+def setUpModule():
+    base.ACCOUNT, base.KEY, base.SECRET = "dsp", "k", "s"
+    client._last_call[0] = 0
+
+
+class TestBody(unittest.TestCase):
+    def test_maps_every_field(self):
+        b = client.build_bill_body(dict(BILL, payment_memo="memo", service_account_number="12345",
+                                        utility_period_start_date="2026-11-01", utility_period_end_date="2026-11-30",
+                                        markup_percent=10))
+        self.assertEqual(b["payeeContactID"], 321)
+        self.assertEqual(b["billDate"], "2026-12-10")
+        self.assertEqual(b["dateDue"], "2026-12-24")
+        self.assertEqual(b["reference"], "INV-88")
+        self.assertEqual(b["description"], "1401 - plumbing repair #INV-88")
+        self.assertEqual(b["paymentMemo"], "memo")
+        self.assertEqual(b["workOrderID"], 9001)
+        self.assertEqual(b["serviceAccountNumber"], "12345")
+        self.assertEqual(b["utilityPeriodEndDate"], "2026-11-30")
+        self.assertEqual(b["charges"][0], {"ledgerID": 960, "chargeAccountID": 37, "amount": "1250.50",
+                                           "description": "Plumbing repair"})
+        self.assertEqual(b["charges"][1]["amount"], "25.00")
+        self.assertNotIn("idempotencyKey", b)
+
+    def test_rejects_bad_input(self):
+        with self.assertRaises(ValueError):
+            client.build_bill_body(dict(BILL, bill_date="12/10/2026"))
+        with self.assertRaises(ValueError):
+            client.build_bill_body(dict(BILL, charges=[]))
+        with self.assertRaises(ValueError):
+            client.build_bill_body(dict(BILL, charges=[{"ledger_id": 1, "amount": 5}]))
+        with self.assertRaises(ValueError):
+            client.build_bill_body(dict(BILL, payee_contact_id=None))
+
+
+class TestCreate(unittest.TestCase):
+    def setUp(self):
+        if os.path.exists(os.environ["RVAPI_DB"]):
+            os.remove(os.environ["RVAPI_DB"])
+
+    def test_create_and_approve_once(self):
+        rv = FakeRV()
+        with mock.patch.object(client, "_once", rv):
+            r1 = client.create_bill(dict(BILL))
+            r2 = client.create_bill(dict(BILL))
+        self.assertEqual(r1["bill_id"], 5001)
+        self.assertTrue(r1["approved"])
+        self.assertTrue(r1["url"].endswith("/accounting/payables/bills/5001"))
+        self.assertEqual(r2["bill_id"], 5001)
+        self.assertTrue(r2["duplicate_call"])
+        self.assertEqual(len(rv.posts("/accounting/bills")), 1, "a retry must never make a second bill")
+        self.assertEqual(len([c for c in rv.calls if c[1].endswith("/approve")]), 1)
+
+    def test_requires_idempotency_key(self):
+        with self.assertRaises(ValueError):
+            client.create_bill(dict(BILL, idempotency_key=""))
+
+    def test_approve_failure_then_retry_only_approves(self):
+        rv = FakeRV(fail_approve=1)
+        with mock.patch.object(client, "_once", rv):
+            r1 = client.create_bill(dict(BILL))
+            self.assertFalse(r1["approved"])
+            self.assertIn("approve_error", r1)
+            r2 = client.create_bill(dict(BILL))
+        self.assertTrue(r2["approved"])
+        self.assertEqual(len(rv.posts("/accounting/bills")), 1)
+
+    def test_unapproved_when_asked(self):
+        rv = FakeRV()
+        with mock.patch.object(client, "_once", rv):
+            r = client.create_bill(dict(BILL, idempotency_key="k2", approve=False))
+        self.assertFalse(r["approved"])
+        self.assertFalse([c for c in rv.calls if c[1].endswith("/approve")])
+
+    def test_permission_error_is_readable(self):
+        with mock.patch.object(client, "_once", lambda *a, **k: (403, '{"error":"Permission Denied"}')):
+            with self.assertRaises(client.RentvineError) as cm:
+                client.create_bill(dict(BILL, idempotency_key="k3"))
+        self.assertIn("Roles", str(cm.exception))
+
+
+class TestUpload(unittest.TestCase):
+    def setUp(self):
+        if os.path.exists(os.environ["RVAPI_DB"]):
+            os.remove(os.environ["RVAPI_DB"])
+
+    def test_multipart_and_no_double_attach(self):
+        rv = FakeRV()
+        pdf = b"%PDF-1.4 test bytes"
+        with mock.patch.object(client, "_once", rv):
+            r1 = client.upload_file("bill", 5001, "Invoice INV-88.pdf", pdf)
+            r2 = client.upload_file(5, "5001", "Invoice INV-88.pdf", pdf)
+        self.assertEqual(r1["file_id"], 777)
+        self.assertTrue(r2["already_attached"])
+        posts = rv.posts("/files")
+        self.assertEqual(len(posts), 1)
+        method, path, params, body, ctype = posts[0]
+        self.assertEqual(params["objectTypeID"], 5)
+        self.assertEqual(params["objectID"], 5001)
+        self.assertTrue(ctype.startswith("multipart/form-data; boundary="))
+        self.assertIn(b'name="file"; filename="Invoice INV-88.pdf"', body)
+        self.assertIn(b"Content-Type: application/pdf", body)
+        self.assertIn(pdf, body)
+
+    def test_limits(self):
+        with self.assertRaises(ValueError):
+            client.upload_file("bill", 1, "a.pdf", b"")
+        with self.assertRaises(ValueError):
+            client.upload_file("nope", 1, "a.pdf", b"x")
+
+
+class TestRoutes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import app as hub
+        cls.c = hub.app.test_client()
+
+    def setUp(self):
+        if os.path.exists(os.environ["RVAPI_DB"]):
+            os.remove(os.environ["RVAPI_DB"])
+
+    def rpc(self, method, params=None, tok="tok-test"):
+        return self.c.post("/rentvine/mcp/" + tok, json={"jsonrpc": "2.0", "id": 1, "method": method,
+                                                          "params": params or {}})
+
+    def test_mcp_auth_and_tools(self):
+        self.assertEqual(self.rpc("tools/list", tok="wrong").status_code, 401)
+        r = self.rpc("tools/list")
+        self.assertEqual(r.status_code, 200)
+        names = [t["name"] for t in r.get_json()["result"]["tools"]]
+        self.assertIn("rentvine_create_bill", names)
+        self.assertIn("rentvine_start_upload", names)
+
+    def test_create_bill_over_mcp(self):
+        rv = FakeRV()
+        with mock.patch.object(client, "_once", rv):
+            r = self.rpc("tools/call", {"name": "rentvine_create_bill", "arguments": BILL}).get_json()
+        self.assertFalse(r["result"]["isError"], r)
+        self.assertIn('"bill_id": 5001', r["result"]["content"][0]["text"])
+
+    def test_upload_link_flow(self):
+        r = self.rpc("tools/call", {"name": "rentvine_start_upload",
+                                    "arguments": {"object_type": "lease", "object_id": 2963,
+                                                  "filename": "Lease - 1401 Pebble.pdf"}}).get_json()
+        info = json.loads(r["result"]["content"][0]["text"])
+        self.assertTrue(info["upload_url"].startswith("https://tools.example.com/rentvine/upload/"))
+        path = info["upload_url"].replace("https://tools.example.com", "")
+        rv = FakeRV()
+        with mock.patch.object(client, "_once", rv):
+            up = self.c.post(path, data={"file": (io.BytesIO(b"%PDF big lease"), "local.pdf")},
+                             content_type="multipart/form-data")
+            self.assertEqual(up.status_code, 200, up.data)
+            self.assertEqual(up.get_json()["filename"], "Lease - 1401 Pebble.pdf")
+            again = self.c.post(path, data={"file": (io.BytesIO(b"x"), "x.pdf")}, content_type="multipart/form-data")
+        self.assertEqual(again.status_code, 410, "upload links are single-use")
+        self.assertEqual(rv.posts("/files")[0][2]["objectTypeID"], 4)
+
+    def test_base64_upload(self):
+        rv = FakeRV()
+        with mock.patch.object(client, "_once", rv):
+            r = self.rpc("tools/call", {"name": "rentvine_upload_base64", "arguments": {
+                "object_type": 7, "object_id": 12, "filename": "floor plan.png",
+                "base64_content": base64.b64encode(b"\x89PNG data").decode()}}).get_json()
+        self.assertFalse(r["result"]["isError"], r)
+        self.assertIn(b"Content-Type: image/png", rv.posts("/files")[0][3])
+
+
+if __name__ == "__main__":
+    unittest.main()
