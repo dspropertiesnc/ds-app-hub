@@ -3,7 +3,9 @@ import os, ssl, smtplib
 from email.message import EmailMessage
 
 def send(recipients, subject, body, attach_path=None, from_addr=None,
-         mime=("application", "vnd.openxmlformats-officedocument.wordprocessingml.document"), html=None):
+         mime=("application", "vnd.openxmlformats-officedocument.wordprocessingml.document"), html=None,
+         extra_attachments=None):
+    """extra_attachments: optional list of (path, (maintype, subtype)) added after attach_path."""
     host = os.getenv("SMTP_HOST"); port = int(os.getenv("SMTP_PORT", "587"))
     user = os.getenv("SMTP_USER"); pw = os.getenv("SMTP_PASS")
     sender = from_addr or os.getenv("SMTP_FROM") or user
@@ -18,6 +20,10 @@ def send(recipients, subject, body, attach_path=None, from_addr=None,
         with open(attach_path, "rb") as fh:
             msg.add_attachment(fh.read(), maintype=mime[0], subtype=mime[1],
                                filename=os.path.basename(attach_path))
+    for path, (maintype, subtype) in extra_attachments or []:
+        if path and os.path.exists(path):
+            with open(path, "rb") as fh:
+                msg.add_attachment(fh.read(), maintype=maintype, subtype=subtype, filename=os.path.basename(path))
     ctx = ssl.create_default_context()
     try:
         with smtplib.SMTP(host, port, timeout=20) as srv:

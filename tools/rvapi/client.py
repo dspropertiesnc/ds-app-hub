@@ -1,0 +1,387 @@
+"""Rentvine writes for the scheduled Claude tasks (bills@, signed@, input@): create and approve bills, upload files.
+
+Uses the documented Rentvine manager API (docs.rentvine.com, version 2026.11.20) with the hub's existing key
+(RENTVINE_ACCOUNT / RENTVINE_API_KEY / RENTVINE_API_SECRET, shared with tools/renewals/rentvine.py):
+  POST /accounting/bills                    Create Bill (needs the role's Modify Bill permission)
+  POST /accounting/bills/{billID}/approve   Approve Bill
+  GET  /accounting/bills/{billID}           Get Bill
+  POST /files?objectTypeID=&objectID=       Upload (multipart field "file"; needs Upload Files permission)
+
+Safety nets, because a scheduled task can time out and retry:
+  * create_bill takes an idempotency key (the Gmail message id, invoice id ...). A repeat call with the same key
+    never makes a second bill: it returns the first one, and only finishes the approve step if that failed.
+  * upload_file remembers (object, sha256 of the bytes) and won't attach the same file to the same record twice.
+"""
+import os, json, base64, time, hashlib, secrets, threading, uuid
+import urllib.request, urllib.parse, urllib.error
+
+from ..renewals import rentvine as base
+
+OBJECT_TYPES = {"lease": 4, "bill": 5, "property": 6, "unit": 7, "work_order": 16, "inspection": 17,
+                "contact": 3, "appliance": 24}
+MAX_UPLOAD = 25 * 1024 * 1024
+SLOT_MINUTES = 30
+
+_lock = threading.Lock()
+_last_call = [0.0]
+
+
+def configured():
+    return base.configured()
+
+
+# ---------------- small JSON store on the Render disk ----------------
+def _db_path():
+    if os.getenv("RVAPI_DB"):
+        return os.getenv("RVAPI_DB")
+    if os.path.isdir("/var/data"):
+        return "/var/data/rvapi.json"
+    return os.path.join(os.getenv("TMPDIR", "/tmp"), "rvapi.json")
+
+
+def _load():
+    try:
+        with open(_db_path()) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    d.setdefault("bills", {})
+    d.setdefault("uploads", {})
+    d.setdefault("slots", {})
+    return d
+
+
+def _save(d):
+    path = _db_path()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(d, f)
+    os.replace(tmp, path)
+
+
+def _prune(d):
+    now = time.time()
+    d["slots"] = {k: v for k, v in d["slots"].items() if v.get("expires", 0) > now - 3600}
+    if len(d["bills"]) > 3000:
+        keep = sorted(d["bills"].items(), key=lambda kv: kv[1].get("at", 0))[-2000:]
+        d["bills"] = dict(keep)
+    if len(d["uploads"]) > 6000:
+        keep = sorted(d["uploads"].items(), key=lambda kv: kv[1].get("at", 0))[-4000:]
+        d["uploads"] = dict(keep)
+
+
+# ---------------- HTTP ----------------
+def _url(path, params=None):
+    url = "https://%s.rentvine.com/api/manager%s" % (base.ACCOUNT, path)
+    if params:
+        url += "?" + urllib.parse.urlencode({k: v for k, v in params.items() if v not in (None, "")})
+    return url
+
+
+def _auth():
+    return "Basic " + base64.b64encode(("%s:%s" % (base.KEY, base.SECRET)).encode()).decode()
+
+
+class RentvineError(RuntimeError):
+    def __init__(self, status, message):
+        super().__init__("Rentvine %s: %s" % (status, message))
+        self.status = status
+
+
+def _once(method, path, params=None, body=None, content_type="application/json"):
+    data = None
+    if body is not None:
+        data = body if isinstance(body, (bytes, bytearray)) else json.dumps(body).encode()
+    req = urllib.request.Request(_url(path, params), data=data, method=method,
+                                 headers={"Authorization": _auth(), "Accept": "application/json",
+                                          **({"Content-Type": content_type} if data is not None else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            raw = r.read().decode() or "null"
+            try:
+                return r.status, json.loads(raw)
+            except ValueError:
+                return r.status, raw
+    except urllib.error.HTTPError as e:
+        try:
+            msg = e.read().decode()[:600]
+        except Exception:
+            msg = ""
+        return e.code, msg
+    except urllib.error.URLError as e:
+        raise RuntimeError("Couldn't reach Rentvine: %s" % e.reason)
+
+
+def request(method, path, params=None, body=None, content_type="application/json"):
+    """One call, paced (about 3 a second) and retried with backoff on 429. Raises RentvineError on 4xx/5xx."""
+    if not configured():
+        raise RuntimeError("Rentvine isn't connected on the hub (RENTVINE_ACCOUNT, RENTVINE_API_KEY, "
+                           "RENTVINE_API_SECRET).")
+    for attempt in range(6):
+        wait = 0.3 - (time.time() - _last_call[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last_call[0] = time.time()
+        status, resp = _once(method, path, params, body, content_type)
+        if status == 429 and attempt < 5:
+            time.sleep(min(60, 3 * (2 ** attempt)))
+            continue
+        if status >= 400:
+            if status in (401,):
+                raise RentvineError(status, "the hub's API key was rejected (check the key and secret on Render)")
+            if status == 403:
+                raise RentvineError(status, "permission denied for the hub's API key role (%s). In Rentvine: "
+                                            "Settings > Users, Roles and API > Roles." % (str(resp)[:200]))
+            raise RentvineError(status, str(resp)[:600])
+        return resp
+    raise RentvineError(429, "Rentvine kept answering 429 (too many requests)")
+
+
+# ---------------- bills ----------------
+BILL_FIELDS = {  # tool argument -> Rentvine field
+    "payee_contact_id": "payeeContactID", "bill_date": "billDate", "date_due": "dateDue",
+    "reference": "reference", "description": "description", "payment_memo": "paymentMemo",
+    "work_order_id": "workOrderID", "service_account_number": "serviceAccountNumber",
+    "utility_period_start_date": "utilityPeriodStartDate", "utility_period_end_date": "utilityPeriodEndDate",
+    "markup_percent": "markupPercent", "discount_percent": "discountPercent", "bill_batch_id": "billBatchID",
+}
+CHARGE_FIELDS = {
+    "ledger_id": "ledgerID", "charge_account_id": "chargeAccountID", "amount": "amount",
+    "description": "description", "markup_amount": "markupAmount", "discount_amount": "discountAmount",
+    "sales_tax_amount": "salesTaxAmount", "lease_id": "leaseID",
+}
+LEASE_CHARGE_FIELDS = {"lease_id": "leaseID", "charge_account_id": "chargeAccountID", "amount": "amount",
+                       "description": "description"}
+BILL_INCLUDES = "contact,charges,workOrder,property,markupBill"
+
+
+def _money(v):
+    try:
+        return "%.2f" % round(float(str(v).replace("$", "").replace(",", "")), 2)
+    except (TypeError, ValueError):
+        raise ValueError("Not a dollar amount: %r" % (v,))
+
+
+def _date(v, name):
+    s = str(v or "").strip()
+    try:
+        time.strptime(s, "%Y-%m-%d")
+    except ValueError:
+        raise ValueError("%s must be YYYY-MM-DD (got %r)" % (name, v))
+    return s
+
+
+def build_bill_body(a):
+    """Tool arguments -> Rentvine Create Bill body, with the checks Rentvine would otherwise fail on."""
+    for req in ("payee_contact_id", "bill_date", "date_due"):
+        if a.get(req) in (None, ""):
+            raise ValueError("%s is required" % req)
+    body = {}
+    for k, rv in BILL_FIELDS.items():
+        v = a.get(k)
+        if v in (None, ""):
+            continue
+        if k in ("bill_date", "date_due", "utility_period_start_date", "utility_period_end_date"):
+            v = _date(v, k)
+        body[rv] = v
+    charges = a.get("charges") or []
+    if not charges:
+        raise ValueError("charges needs at least 1 line (ledger_id, charge_account_id, amount)")
+    out = []
+    for i, c in enumerate(charges, 1):
+        for req in ("ledger_id", "charge_account_id", "amount"):
+            if c.get(req) in (None, ""):
+                raise ValueError("charge line %d: %s is required" % (i, req))
+        line = {}
+        for k, rv in CHARGE_FIELDS.items():
+            v = c.get(k)
+            if v in (None, ""):
+                continue
+            line[rv] = _money(v) if k in ("amount", "markup_amount", "discount_amount", "sales_tax_amount") else v
+        out.append(line)
+    body["charges"] = out
+    lc = []
+    for i, c in enumerate(a.get("lease_charges") or [], 1):
+        for req in ("lease_id", "charge_account_id", "amount"):
+            if c.get(req) in (None, ""):
+                raise ValueError("lease charge %d: %s is required" % (i, req))
+        lc.append({rv: (_money(c[k]) if k == "amount" else c[k]) for k, rv in LEASE_CHARGE_FIELDS.items()
+                   if c.get(k) not in (None, "")})
+    if lc:
+        body["leaseCharges"] = lc
+    return body
+
+
+def _bill_id(resp):
+    if isinstance(resp, dict):
+        for key in ("billID", "id"):
+            if resp.get(key):
+                return int(resp[key])
+        for wrap in ("bill", "data"):
+            if isinstance(resp.get(wrap), dict):
+                got = _bill_id(resp[wrap])
+                if got:
+                    return got
+    return None
+
+
+def bill_url(bill_id):
+    return "https://%s.rentvine.com/accounting/payables/bills/%s" % (base.ACCOUNT or "<account>", bill_id)
+
+
+def get_bill(bill_id):
+    return request("GET", "/accounting/bills/%d" % int(bill_id), {"includes": BILL_INCLUDES})
+
+
+def approve_bill(bill_id):
+    return request("POST", "/accounting/bills/%d/approve" % int(bill_id), {"includes": BILL_INCLUDES})
+
+
+def create_bill(a):
+    """Create one bill (and approve it unless approve is false). Idempotent on a['idempotency_key']."""
+    key = str(a.get("idempotency_key") or "").strip()
+    if not key:
+        raise ValueError("idempotency_key is required (e.g. the Gmail message id or Rentvine invoice id), so a "
+                         "retried call can never make a second bill")
+    approve = a.get("approve", True) not in (False, "false", "False", 0)
+    body = build_bill_body(a)
+    with _lock:
+        d = _load()
+        prior = d["bills"].get(key)
+    if prior and prior.get("bill_id"):
+        bill_id = prior["bill_id"]
+        note = "already created for this idempotency_key; no second bill was made"
+        if approve and not prior.get("approved"):
+            approve_bill(bill_id)
+            with _lock:
+                d = _load()
+                d["bills"][key]["approved"] = True
+                _save(d)
+            note += "; approved it now"
+        return {"bill_id": bill_id, "url": bill_url(bill_id), "approved": approve or prior.get("approved", False),
+                "duplicate_call": True, "note": note, "bill": get_bill(bill_id)}
+
+    resp = request("POST", "/accounting/bills", {"includes": BILL_INCLUDES}, body)
+    bill_id = _bill_id(resp)
+    if not bill_id:
+        raise RuntimeError("Rentvine accepted the bill but returned no billID; check Rentvine before retrying. "
+                           "Response: %s" % str(resp)[:400])
+    with _lock:
+        d = _load()
+        _prune(d)
+        d["bills"][key] = {"bill_id": bill_id, "approved": False, "at": time.time(),
+                           "reference": body.get("reference"), "payee": body.get("payeeContactID")}
+        _save(d)
+    result = {"bill_id": bill_id, "url": bill_url(bill_id), "approved": False, "duplicate_call": False}
+    if approve:
+        try:
+            resp = approve_bill(bill_id)
+            result["approved"] = True
+            with _lock:
+                d = _load()
+                d["bills"][key]["approved"] = True
+                _save(d)
+        except Exception as e:  # the bill exists; a retry with the same key only approves it
+            result["approve_error"] = str(e)
+    result["bill"] = resp
+    return result
+
+
+# ---------------- files ----------------
+def _object_type(v):
+    if isinstance(v, str) and not v.strip().isdigit():
+        t = OBJECT_TYPES.get(v.strip().lower().replace(" ", "_"))
+        if not t:
+            raise ValueError("Unknown object type %r (use an id or one of %s)" % (v, ", ".join(OBJECT_TYPES)))
+        return t
+    return int(v)
+
+
+def _multipart(filename, data, content_type):
+    boundary = "----dsrv" + uuid.uuid4().hex
+    safe = filename.replace('"', "'").replace("\r", " ").replace("\n", " ")
+    head = ('--%s\r\nContent-Disposition: form-data; name="file"; filename="%s"\r\nContent-Type: %s\r\n\r\n'
+            % (boundary, safe, content_type or "application/octet-stream")).encode()
+    tail = ("\r\n--%s--\r\n" % boundary).encode()
+    return head + data + tail, "multipart/form-data; boundary=" + boundary
+
+
+def _guess_type(filename):
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    return {"pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+            "heic": "image/heic", "gif": "image/gif", "webp": "image/webp", "csv": "text/csv",
+            "txt": "text/plain", "doc": "application/msword",
+            "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}.get(ext,
+                                                                                        "application/octet-stream")
+
+
+def upload_file(object_type, object_id, filename, data, content_type=None, force=False):
+    """Attach bytes to a Rentvine record. Won't attach the same bytes to the same record twice unless force."""
+    if not data:
+        raise ValueError("The file is empty")
+    if len(data) > MAX_UPLOAD:
+        raise ValueError("File is %.1f MB; the limit is %d MB" % (len(data) / 1048576, MAX_UPLOAD // 1048576))
+    filename = (filename or "file").strip()[:180]
+    ot, oid = _object_type(object_type), int(object_id)
+    sha = hashlib.sha256(data).hexdigest()
+    ukey = "%d:%d:%s" % (ot, oid, sha)
+    with _lock:
+        prior = _load()["uploads"].get(ukey)
+    if prior and not force:
+        return {"already_attached": True, "object_type_id": ot, "object_id": oid, "filename": prior.get("filename"),
+                "file_id": prior.get("file_id"), "note": "These exact bytes were already attached to this record "
+                                                         "through the hub; nothing was uploaded."}
+    body, ctype = _multipart(filename, data, content_type or _guess_type(filename))
+    resp = request("POST", "/files", {"objectTypeID": ot, "objectID": oid, "includes": "attachment"}, body, ctype)
+    file_id = None
+    if isinstance(resp, dict):
+        f = resp.get("file") if isinstance(resp.get("file"), dict) else resp
+        file_id = f.get("fileID") or f.get("id")
+    with _lock:
+        d = _load()
+        _prune(d)
+        d["uploads"][ukey] = {"file_id": file_id, "filename": filename, "at": time.time()}
+        _save(d)
+    return {"already_attached": False, "object_type_id": ot, "object_id": oid, "filename": filename,
+            "bytes": len(data), "sha256": sha, "file_id": file_id, "rentvine": resp}
+
+
+# ---------------- one-time upload links (big files go straight from the task's shell, not through the chat) ---
+def start_upload(object_type, object_id, filename, public_base):
+    ot, oid = _object_type(object_type), int(object_id)
+    slot = secrets.token_urlsafe(24)
+    with _lock:
+        d = _load()
+        _prune(d)
+        d["slots"][slot] = {"object_type_id": ot, "object_id": oid, "filename": (filename or "").strip()[:180],
+                            "expires": time.time() + SLOT_MINUTES * 60, "used": False}
+        _save(d)
+    url = "%s/rentvine/upload/%s" % (public_base.rstrip("/"), slot)
+    return {"upload_url": url, "expires_in_minutes": SLOT_MINUTES, "object_type_id": ot, "object_id": oid,
+            "how": "From the shell: curl -sS -F \"file=@/path/to/file.pdf\" '%s'  (one use; the response is JSON "
+                   "with the Rentvine file id)." % url}
+
+
+def take_slot(slot):
+    """Mark a slot used and return it, or None if unknown, used or expired."""
+    with _lock:
+        d = _load()
+        s = d["slots"].get(slot)
+        if not s or s.get("used") or s.get("expires", 0) < time.time():
+            return None
+        s["used"] = True
+        _save(d)
+        return dict(s)
+
+
+def status():
+    out = {"configured": configured(), "account": base.ACCOUNT or None, "store": _db_path()}
+    if configured():
+        try:
+            request("GET", "/accounting/bills", {"pageSize": 1})
+            out["bills_read"] = "ok"
+        except Exception as e:
+            out["bills_read"] = str(e)
+    return out

@@ -16,9 +16,11 @@ META = {"name": "Listing Input Sheet",
         "url": "/listing-input/", "group": "Marketing", "icon": "\U0001F4CB", "ready": True}
 
 EMAIL_TARGETS = {
+    # input@ is a Google Group watched by a scheduled Claude task that enters the sheet into Rentvine
+    # (unit details + an unpublished listing) and saves an incomplete MLS draft for review.
+    "input": ["input@dspropertiesnc.com"],
     "admin": ["admin@dspropertiesnc.com"],
     "support": ["support@dspropertiesnc.com"],
-    "info": ["info@dspropertiesnc.com"],
 }
 
 def _valid_email(e):
@@ -122,9 +124,17 @@ def email():
     addr = builder.address_line(values) or "New listing"
     body = builder.text_summary(values) + \
         "\n\nSent from the Doss & Spaulding Listing Input Sheet tool. PDF attached."
+    # The machine-readable copy of the answers rides along so the input@ task never has to read the PDF.
+    data = os.path.join(jd, "listing-input.json")
+    try:
+        with open(data, "w") as fh:
+            json.dump({"version": 1, "address": addr, "values": values}, fh, indent=1)
+    except Exception:
+        data = None
     try:
         mailer.send(recipients, "Listing Input Sheet — %s" % addr, body, pdf,
-                    from_addr=FROM_ADDR, mime=("application", "pdf"))
+                    from_addr=FROM_ADDR, mime=("application", "pdf"),
+                    extra_attachments=[(data, ("application", "json"))] if data else None)
     except Exception as e:
         return jsonify({"error": str(e)}), 502
     return jsonify({"ok": True, "sent_to": recipients, "from": FROM_ADDR})

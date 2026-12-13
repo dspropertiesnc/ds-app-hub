@@ -35,7 +35,7 @@ APPOINTMENTS_META = {"name": "Inspection Appointments",
                      "ready": True}
 
 store.init()
-pipeline.start_scheduler()
+# pipeline.start_scheduler() runs from app.py on the first request in each worker (not here at import).
 
 
 def _err(e, code=400):

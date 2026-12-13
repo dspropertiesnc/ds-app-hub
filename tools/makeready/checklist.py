@@ -45,8 +45,8 @@ TRADES = [CLEAN, PAINT, PLUMB, ELEC, HVAC, APPL, FLOOR, LOCKS, WIN, HANDY, PEST,
 # Setup questions
 # --------------------------------------------------------------------------
 PROFILE = [
-    {"key": "bedrooms",  "label": "Bedrooms",  "type": "count", "min": 0, "max": 6, "default": 3},
-    {"key": "bathrooms", "label": "Bathrooms (count half baths)", "type": "count", "min": 1, "max": 5, "default": 2},
+    {"key": "bedrooms",  "label": "Bedrooms",  "type": "count", "min": 0, "max": 8, "default": 3},
+    {"key": "bathrooms", "label": "Bathrooms (count half baths)", "type": "count", "min": 1, "max": 6, "default": 2},
     {"key": "levels",    "label": "Finished levels (count a finished basement)", "type": "count", "min": 1, "max": 4, "default": 1},
     {"key": "back_door",     "label": "Back or side exterior door", "type": "bool", "default": True},
     {"key": "dining",        "label": "Separate dining room",       "type": "bool", "default": False},
@@ -526,11 +526,38 @@ def _expand_items(sec_id, items, p):
     return out
 
 
+def extra_areas(p):
+    """Rooms the profile doesn't cover, added by name during the walk (sunroom, office, 2nd den...).
+    Each gets the same checks as a finished room, plus a closet. Ids stay stable so answers survive a rebuild."""
+    out, seen = [], set()
+    for a in (p.get("extra_areas") or [])[:12]:
+        if not isinstance(a, dict):
+            continue
+        aid = re.sub(r"[^a-z0-9]", "", str(a.get("id") or "").lower())[:12]
+        name = re.sub(r"\s+", " ", str(a.get("name") or "")).strip()[:40]
+        if not aid or not name or aid in seen:
+            continue
+        seen.add(aid)
+        out.append((aid, name))
+    return out
+
+
+def _extra_areas(p):
+    secs = []
+    for aid, name in extra_areas(p):
+        sid = "xa_" + aid
+        secs.append({"zone": "Interior", "overview": True, "id": sid, "name": name,
+                     "items": _expand_items(sid, _room_basics() + _closet(), p)})
+    return secs
+
+
 def build(profile=None):
     """Return the concrete ordered section list for one property."""
     p = _prof(profile)
     out = []
     for sec in SECTIONS:
+        if sec["id"] == "kitchen":
+            out += _extra_areas(p)       # rooms added during the walk sit with the other living spaces
         when = sec.get("when")
         if when and not p.get(when):
             continue
@@ -545,7 +572,7 @@ def build(profile=None):
             continue
         rep = sec.get("repeat")
         if rep:
-            n = max(0, min(int(p.get(rep, 1) or 0), 6))
+            n = max(0, min(int(p.get(rep, 1) or 0), 8))
             for k in range(1, n + 1):
                 sid = "%s%d" % (sec["id"], k)
                 out.append(dict(base, id=sid, name="%s %d" % (sec["name"], k) if n > 1 else sec["name"],

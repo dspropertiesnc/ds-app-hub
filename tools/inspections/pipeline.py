@@ -3,7 +3,7 @@
 run_once() is what the hourly background run, the dashboard's "Run now" and the MCP all call.
 Long jobs (a full sharing backfill) run in a background thread; job_status() reports progress.
 """
-import datetime, json, threading, time, traceback
+import datetime, json, os, threading, time, traceback
 from . import store, rules, rentcheck, rv, slack
 
 _run_lock = threading.Lock()
@@ -301,15 +301,20 @@ def _refresh_schedule_if_stale(hours=12):
     if rv.configured():
         start_job("schedule", lambda progress: schedule.build(progress=progress))
 
-_sched_started = False
+_sched_pid = None
 
 
 def start_scheduler():
-    """Checks every 5 minutes; runs hourly when 'autorun' is on in the dashboard."""
-    global _sched_started
-    if _sched_started:
+    """Checks every 5 minutes; runs hourly when 'autorun' is on in the dashboard.
+
+    Started from the app's first request (app.py), never at import: on Render the gunicorn
+    master process loads the app too, and a scheduler there runs forever without being
+    recycled, so its memory only grows (that caused the Dec 2026 out-of-memory restarts).
+    In a worker it's recycled with the worker. Once per process."""
+    global _sched_pid
+    if _sched_pid == os.getpid():
         return
-    _sched_started = True
+    _sched_pid = os.getpid()
 
     def loop():
         time.sleep(20)

@@ -92,4 +92,14 @@ services:
       - key: RENTCOMPS_MCP_TOKEN
         sync: false          # long random string; the Claude connector URL is /rent-comps/mcp/<this>
       - key: HUB_PUBLIC_URL
-        value: https://ds-tools.onrender.com       # base of the tenant links in appointment texts
+        value: https://tools.dspropertiesnc.com    # base of tenant links in appointment texts and Rentvine upload links
+      # D&S Rentvine connector (/rentvine/mcp/<RENTVINE_MCP_TOKEN>): bills + file uploads for Claude's scheduled tasks
+      - key: RENTVINE_MCP_TOKEN
+        generateValue: true  # Render makes a long random value; copy it from the dashboard into the connector URL
+      - key: RVAPI_DB
+        value: /var/data/rvapi.json               # idempotency keys (no duplicate bills/attachments) + upload links
+      # Boom (BoomScreen) partner API, read-only, used by the same connector (boom_* tools)
+      - key: BOOM_ACCESS_KEY
+        sync: false          # Boom Partner Platform > Settings > API > access key
+      - key: BOOM_SECRET_KEY
+        sync: false          # that key's secret (shown once)

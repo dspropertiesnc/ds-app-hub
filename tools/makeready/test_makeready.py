@@ -166,3 +166,20 @@ assert job in [x["job"] for x in c.get("/makeready/api/list").get_json()["inspec
 c.post("/makeready/api/reopen", json={"job": job, "by": "John"})
 assert not c.get("/makeready/api/load/" + job).get_json()["state"]["completedAt"]
 print("ALL MAKEREADY TESTS PASS")
+
+# Rooms added during the walk: more bedrooms (up to 8) and named areas keep stable ids,
+# so answers already given survive a rebuild.
+big = CL.build({"bedrooms": 8, "bathrooms": 6})
+assert [s["id"] for s in big if s["id"].startswith("bed")] == ["bed%d" % k for k in range(1, 9)]
+assert len([s for s in big if s["id"].startswith("bath")]) == 6
+xa = CL.build({"extra_areas": [{"id": "Sun1!", "name": "  Sunroom  "}, {"id": "sun1", "name": "dup"}, {"id": "", "name": "x"},
+                               {"id": "off2", "name": "Office"}]})
+ids = [s["id"] for s in xa]
+assert "xa_sun1" in ids and "xa_off2" in ids and ids.count("xa_sun1") == 1, ids
+assert ids.index("xa_sun1") < ids.index("kitchen"), ids
+sun = [s for s in xa if s["id"] == "xa_sun1"][0]
+assert sun["name"] == "Sunroom" and sun["overview"] and sun["items"][0]["key"].startswith("xa_sun1:")
+before = {it["key"] for s in CL.build({"bedrooms": 5}) for it in s["items"]}
+after = {it["key"] for s in CL.build({"bedrooms": 6}) for it in s["items"]}
+assert before <= after and any(k.startswith("bed6:") for k in after - before)
+print("added-areas checks OK")
