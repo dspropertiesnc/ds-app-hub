@@ -10,7 +10,7 @@ Responses are passed through with identifiers that shouldn't travel (SSN, accoun
 import os, re, json, time, threading
 import urllib.request, urllib.parse, urllib.error
 
-DEFAULT_BASE = "https://api.boompay.app/partner/v1"
+DEFAULT_BASE = "https://api.production.boompay.app/partner/v1"   # sandbox: api.sandbox.boompay.app
 _lock = threading.Lock()
 _tok = {"value": None, "at": 0.0}
 TOKEN_SECONDS = 50 * 60
