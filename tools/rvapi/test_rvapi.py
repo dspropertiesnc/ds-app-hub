@@ -177,6 +177,13 @@ class TestRoutes(unittest.TestCase):
         return self.c.post("/rentvine/mcp/" + tok, json={"jsonrpc": "2.0", "id": 1, "method": method,
                                                           "params": params or {}})
 
+    def test_token_with_slashes_and_plus(self):
+        with mock.patch.dict(os.environ, {"RENTVINE_MCP_TOKEN": "Au/xr7+Q/z=="}):
+            ok = self.c.post("/rentvine/mcp/Au/xr7+Q/z==", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
+            bad = self.c.post("/rentvine/mcp/Au/xr7+Q/zz", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        self.assertEqual(ok.status_code, 200, ok.data)
+        self.assertEqual(bad.status_code, 401)
+
     def test_mcp_auth_and_tools(self):
         self.assertEqual(self.rpc("tools/list", tok="wrong").status_code, 401)
         r = self.rpc("tools/list")
