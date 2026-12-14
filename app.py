@@ -81,7 +81,7 @@ def gate():
         return
     if p.startswith("/rent-comps/mcp"):    # Claude connector: checks its own token (tools/rentcomps/mcp.py)
         return
-    if p.startswith("/rentvine/mcp") or p.startswith("/rentvine/upload/"):
+    if p.startswith("/rentvine/mcp") or p.startswith("/rentvine/upload/") or p.startswith("/rentvine/download/"):
         return                             # D&S Rentvine connector + its one-time upload links (tools/rvapi)
     if p.startswith("/inspections/visit/"):   # tenants' appointment link: the unguessable token is the key
         return

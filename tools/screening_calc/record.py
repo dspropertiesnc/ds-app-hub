@@ -26,7 +26,8 @@ WARN = colors.HexColor("#7a5b1a"); WARN_BG = colors.HexColor("#fbf3e2")
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOGO = os.path.normpath(os.path.join(HERE, "..", "..", "static", "logo.png"))
 
-DECISIONS = ["Approved", "Approved with conditions", "Declined", "Applicant withdrew"]
+PENDING = "Pending team decision"   # Claude's pre-decision record (application@ task); the team decides
+DECISIONS = ["Approved", "Approved with conditions", "Declined", "Applicant withdrew", PENDING]
 NEEDS_AAN = {"Approved with conditions", "Declined"}
 NOTES_MAX = 700
 SOP_LINE = "SOP - Tenant Screening v1.4"
@@ -74,7 +75,7 @@ def validate(payload):
     if len(notes) > NOTES_MAX:
         raise RecordError("Keep the notes under %d characters so the record fits on 1 page." % NOTES_MAX)
     rec = r.get("recommendation")
-    override = decision != "Applicant withdrew" and (rec is None or decision != rec)
+    override = decision not in ("Applicant withdrew", PENDING) and (rec is None or decision != rec)
     if override and not notes:
         raise RecordError("Explain the decision in the notes: it differs from the calculator, or the file needs PM judgment.")
     aan = _s(dec.get("aan"))
@@ -143,7 +144,7 @@ def _render(inp, r, dec, now, fs):
         lw = 130; lh = lw * 303 / 1009
         cv.drawImage(LOGO, W - M - lw, y - lh, lw, lh, mask="auto")
     cv.setFillColor(INK); cv.setFont("Helvetica-Bold", 17)
-    cv.drawString(M, y - 16, "Tenant Screening Record")
+    cv.drawString(M, y - 16, "Tenant Screening Record" + (": pre-decision" if dec["decision"] == PENDING else ""))
     cv.setFillColor(MUTED); cv.setFont("Helvetica", 8.5)
     cv.drawString(M, y - 30, "Doss & Spaulding Properties LLC · " + SOP_LINE + " · Scoring model " + _model(r))
     y -= 46
@@ -157,7 +158,7 @@ def _render(inp, r, dec, now, fs):
         rent_txt += " (voucher %s, tenant %s)" % (money(i.get("voucher")), money(i.get("tenantPortion")))
     facts = [
         ("Property", _s(inp.get("property"), 90)), ("Applicant(s)", _s(inp.get("applicantNames"), 90)),
-        ("Monthly rent", rent_txt), ("Decision date", _fmt_date(dec["date"]) or now.strftime("%m/%d/%Y")),
+        ("Monthly rent", rent_txt), ("Record date" if dec["decision"] == PENDING else "Decision date", _fmt_date(dec["date"]) or now.strftime("%m/%d/%Y")),
         ("Processed by", dec["by"]),
         ("Boom score", ("%g (reference only)" % _num(r.get("boomScore"))) if r.get("boomScore") is not None else "Not entered"),
     ]
@@ -180,7 +181,7 @@ def _render(inp, r, dec, now, fs):
     bh = 58
     cv.setFillColor(bg); cv.setStrokeColor(fg); cv.setLineWidth(0.8)
     cv.roundRect(M, y - bh, CW, bh, 5, stroke=1, fill=1)
-    cv.setFillColor(fg); cv.setFont("Helvetica-Bold", 8); cv.drawString(M + 10, y - 14, "FINAL DECISION")
+    cv.setFillColor(fg); cv.setFont("Helvetica-Bold", 8); cv.drawString(M + 10, y - 14, "DECISION (THE TEAM MAKES IT)" if d == PENDING else "FINAL DECISION")
     cv.setFont("Helvetica-Bold", 15); cv.drawString(M + 10, y - 32, d)
     differs = dec["override"] and r.get("recommendation")
     cv.setFillColor(INK); cv.setFont("Helvetica", 8)
@@ -303,14 +304,14 @@ def _render(inp, r, dec, now, fs):
     y -= 6
 
     # ---- why ----
-    y = _section(cv, "Why this decision was made", y)
+    y = _section(cv, "Why the calculator landed here" if d == PENDING else "Why this decision was made", y)
     for w in (r.get("why") or [])[:6]:
         if d in ("Declined", "Applicant withdrew") and str(w).startswith("Security deposit"):
             continue
         y -= _para(cv, "• " + escape(_s(w, 400)), M + 4, y, CW - 8, _style(fs, INK, False, lead)) + 2
     if dec["notes"]:
         y -= 3
-        label = "PM notes" + (" (decision differs from the calculator)" if dec["override"] and r.get("recommendation") else "")
+        label = "Notes for the team" if d == PENDING else "PM notes" + (" (decision differs from the calculator)" if dec["override"] and r.get("recommendation") else "")
         y -= _para(cv, '<font name="Helvetica-Bold">%s:</font> %s' % (label, escape(dec["notes"]).replace("\n", "<br/>")),
                    M + 4, y, CW - 8, _style(fs, INK, False, lead)) + 2
     y -= 6
@@ -336,6 +337,8 @@ def _render(inp, r, dec, now, fs):
         aan, col = "Sent%s." % (" on " + _fmt_date(dec["aanDate"]) if dec["aanDate"] else ""), OK
     elif dec["aan"] == "pending":
         aan, col = "REQUIRED, NOT YET SENT.", BAD
+    elif dec["decision"] == PENDING:
+        aan, col = "Depends on the team's decision.", MUTED
     else:
         aan, col = "Not required for this decision.", MUTED
     y -= _para(cv, '<font name="Helvetica-Bold">Adverse action notice (FCRA):</font> <font color="%s">%s</font>' % (col.hexval().replace("0x", "#"), aan),
