@@ -123,9 +123,12 @@ def authorized(path_token, header):
     return hmac.compare_digest(supplied.encode(), tok.encode())
 
 
+TEXT_MAX = 200000   # whole Boom credit reports run ~60-90k; Claude saves long results to a file and reads that
+
+
 def _text(obj):
-    s = obj if isinstance(obj, str) else json.dumps(obj, indent=1, default=str)
-    return s if len(s) <= 60000 else s[:60000] + "\n... (trimmed)"
+    s = obj if isinstance(obj, str) else json.dumps(obj, separators=(",", ":"), default=str)
+    return s if len(s) <= TEXT_MAX else s[:TEXT_MAX] + "\n... (trimmed)"
 
 
 def call(name, args):
