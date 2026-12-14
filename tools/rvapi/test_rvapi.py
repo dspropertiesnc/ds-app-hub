@@ -197,7 +197,7 @@ class TestRoutes(unittest.TestCase):
         with mock.patch.object(client, "_once", rv):
             r = self.rpc("tools/call", {"name": "rentvine_create_bill", "arguments": BILL}).get_json()
         self.assertFalse(r["result"]["isError"], r)
-        self.assertIn('"bill_id": 5001', r["result"]["content"][0]["text"])
+        self.assertIn('"bill_id":5001', r["result"]["content"][0]["text"])
 
     def test_upload_link_flow(self):
         r = self.rpc("tools/call", {"name": "rentvine_start_upload",

@@ -100,3 +100,11 @@ def test_compact_drops_bulky_report_parts_only():
     assert out["account_overview"] == [{"account_name": "X"}]
     assert "grouped_results" not in out and "combined_results" not in out and "combined_summary" not in out
     assert out["institution_metadata"] == {"name": "Chime"}
+
+
+def test_tool_text_is_compact_and_keeps_long_reports_whole():
+    import json
+    from tools.rvapi import mcp
+    big = {"report": {"accounts": [{"account_name": "Acct %d" % i, "late": list(range(40))} for i in range(400)]}}
+    s = mcp._text(big)
+    assert not s.endswith("(trimmed)") and json.loads(s) == big and "\n" not in s
