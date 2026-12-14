@@ -119,14 +119,29 @@ def get(path, params=None):
             continue
         if status >= 400:
             raise BoomError(status, str(resp)[:400])
-        return redact(resp)
+        return redact(compact(resp))
     raise BoomError(429, "Boom kept answering 429 (too many requests)")
 
 
 # ---------------- masking ----------------
 SENSITIVE_KEY = re.compile(r"(ssn|social_?security|tax_?id|tin$|itin|account_?number|routing|card_?number|"
-                           r"bank_?account|password|secret)", re.I)
-SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+                           r"bank_?account|password|secret|id_number|national_identification)", re.I)
+# full SSNs, and partly masked ones like ***-**-1234 or XXX-XX-1234 (the last 4 is still an identifier)
+SSN_RE = re.compile(r"(?<![\w*])(?:\d{3}|[*Xx]{3})-(?:\d{2}|[*Xx]{2})-\d{4}\b")
+
+# Bulky parts of Boom reports that add nothing to a screening read: month-by-month payment grids,
+# bank logos (base64 images) and the criminal report's 4 duplicate copies of the same results.
+# Dropped before the 60k-character tool limit so the parts that matter are never cut off.
+NOISE_KEYS = {"payment_history", "logo", "grouped_results", "combined_results", "combined_summary",
+              "combined_grouped_results", "primary_color"}
+
+
+def compact(obj):
+    if isinstance(obj, dict):
+        return {k: compact(v) for k, v in obj.items() if k not in NOISE_KEYS}
+    if isinstance(obj, list):
+        return [compact(v) for v in obj]
+    return obj
 
 
 def redact(obj):
