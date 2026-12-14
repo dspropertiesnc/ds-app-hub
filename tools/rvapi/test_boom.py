@@ -74,3 +74,29 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_masks_partial_ssn():
+    from tools.rvapi import boom
+    out = boom.redact({
+        "id_number": {"type": "social_security_number", "value": "***-**-4418"},
+        "note": "ssn on file ***-**-4418 and XXX-XX-1234",
+        "identity": {"dob": "1988-06-11"},
+        "phone": "13368092420", "score": 612})
+    s = str(out)
+    assert "4418" not in s and "1234" not in s
+    assert out["identity"]["dob"] == "1988-06-11"   # kept on purpose: the NC court search matches on it
+    assert out["score"] == 612 and out["phone"] == "13368092420"
+
+
+def test_compact_drops_bulky_report_parts_only():
+    from tools.rvapi import boom
+    rep = {"report": {"score": 612, "account_overview": [{"account_name": "X", "payment_history": [{"code": "1"}] * 80}],
+                      "summary": {"a": 1}, "grouped_results": {"a": 1}, "combined_results": [1],
+                      "combined_summary": {"a": 1}, "combined_grouped_results": {"a": 1},
+                      "institution_metadata": {"name": "Chime", "logo": "iVBOR" * 1000}}}
+    out = boom.compact(rep)["report"]
+    assert out["score"] == 612 and out["summary"] == {"a": 1}
+    assert out["account_overview"] == [{"account_name": "X"}]
+    assert "grouped_results" not in out and "combined_results" not in out and "combined_summary" not in out
+    assert out["institution_metadata"] == {"name": "Chime"}
