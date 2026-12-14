@@ -125,7 +125,7 @@ def get(path, params=None):
 
 # ---------------- masking ----------------
 SENSITIVE_KEY = re.compile(r"(ssn|social_?security|tax_?id|tin$|itin|account_?number|routing|card_?number|"
-                           r"bank_?account|password|secret|^dob$|birth|id_number|national_identification)", re.I)
+                           r"bank_?account|password|secret|id_number|national_identification)", re.I)
 # full SSNs, and partly masked ones like ***-**-1234 or XXX-XX-1234 (the last 4 is still an identifier)
 SSN_RE = re.compile(r"(?<![\w*])(?:\d{3}|[*Xx]{3})-(?:\d{2}|[*Xx]{2})-\d{4}\b")
 
