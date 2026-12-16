@@ -171,6 +171,20 @@
   .camflash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .18s;z-index:51}
   .camflash.go{opacity:.7;transition:none}
   .cam.hide,.sheetbg.hide{display:none}
+  /* supplies used (billed to the owner) */
+  .supbtn{width:100%;margin-top:12px;background:var(--sub);border:1.5px solid var(--accent);color:var(--accent-dark);border-radius:11px;padding:12px;font-weight:700;font-size:14px;cursor:pointer}
+  .chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+  .chips button{border:1.5px solid var(--accent);background:#fff;color:var(--accent-dark);border-radius:99px;padding:9px 13px;font-size:13.5px;font-weight:700;cursor:pointer}
+  .chips button:active{background:var(--sub)}
+  .supl{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:8px}
+  .supl .row1{display:flex;align-items:center;gap:10px}
+  .supl .nm{flex:1;font-weight:700;font-size:14.5px}
+  .supl input[type=text]{margin-top:8px;padding:10px;font-size:15px}
+  .supl .meta{font-size:11.5px;color:var(--gray);margin-top:5px;display:flex;gap:8px;align-items:center}
+  .supl .meta span{flex:1}
+  .supl .x{background:none;border:0;color:var(--flag);font-size:12px;font-weight:600;cursor:pointer;padding:4px}
+  .supl.flash{box-shadow:0 0 0 2px var(--accent)}
+  .suptot{font-size:13px;color:var(--accent-dark);font-weight:700;margin-top:12px}
 </style>
 </head>
 <body>
@@ -235,6 +249,7 @@
   </div>
   <select class="jump" id="jump"></select>
   <button class="addbtn" id="addarea">+ Add a room or area (another bedroom, bath, level, sunroom&hellip;)</button>
+  <button class="supbtn" id="supbtn" type="button"></button>
   <button class="btn ghost" id="tofinish" style="margin-top:12px">Finish &rarr; check what's left</button>
 </section>
 
@@ -242,6 +257,7 @@
 <section id="v-finish" class="hide">
   <h2 style="font-size:18px;margin:6px 0 2px">Finish the inspection</h2>
   <div id="missbox"></div>
+  <div class="card" id="finsup"></div>
   <label class="f">Notes for the Scope of Work <span class="hint">Optional</span></label>
   <textarea id="extranotes" style="min-height:70px" placeholder="e.g. owner approved full interior repaint"></textarea>
   <button class="btn" id="completebtn">Mark inspection complete</button>
@@ -256,6 +272,7 @@
     <button data-tab="sow" class="on">Scope of Work</button>
     <button data-tab="fu">Follow-up</button>
     <button data-tab="add">Add item</button>
+    <button data-tab="sup">Supplies</button>
   </div>
 
   <div id="t-sow">
@@ -290,6 +307,8 @@
     <div id="addedlist"></div>
   </div>
 
+  <div id="t-sup" class="hide"><div id="supdone"></div></div>
+
   <div class="cleararea">
     <button class="clearbtn" id="reopenbtn">Reopen the walkthrough (removes the completed stamp)</button>
     <button class="clearbtn archivebtn" style="margin-top:8px">Remove from the saved list (archive)</button>
@@ -304,6 +323,11 @@
   <div class="hint">It's added to this walk with its own checks. Everything you've already checked stays.</div>
   <div id="areaopts"></div>
   <button class="btn ghost" id="areacancel">Cancel</button>
+</div></div>
+
+<div id="supsheet" class="sheetbg hide"><div class="sheet">
+  <div id="supsheetbox"></div>
+  <button class="btn" id="supclose" type="button">Done</button>
 </div></div>
 
 <div id="cam" class="cam hide">
@@ -321,13 +345,14 @@
 const LS='mr_state_v2', LSME='mr_me';
 const PROFILE={{ profile|tojson }};
 const TRADES={{ trades|tojson }};
+const SUPPLIES={{ supplies|tojson }};
 
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function newId(n){ let u=(crypto.randomUUID?crypto.randomUUID():'').replace(/[^0-9a-f]/g,''); while(u.length<n)u+=Math.floor(Math.random()*16).toString(16); return u.slice(0,n); }
 function blank(){ const pr={}; PROFILE.forEach(p=>pr[p.key]=p.default);
   return {v:2, job:newId(32), address:'', inspector:'', access:'', profile:pr, sections:null, marks:{}, overview:{},
-          custom:{}, addenda:[], idx:0, extra:'', started:false, createdAt:null, completedAt:null}; }
+          custom:{}, addenda:[], supplies:[], idx:0, extra:'', started:false, createdAt:null, completedAt:null}; }
 
 let state=blank(), pm={}, pending=0, view='home', dirty=false, saveTimer=null, syncing=false;
 function me(){ return ($('me').value||'').trim(); }
@@ -351,6 +376,7 @@ async function syncNow(){
     const j=await r.json(); if(!r.ok) throw new Error(j.error||'save failed');
     state.createdAt=j.createdAt; state.completedAt=j.completedAt;
     if(j.addenda) state.addenda=j.addenda;
+    if(j.supplies) mergeSupplies(j.supplies);
     dirty=false; badge('Saved ✓');
     try{ localStorage.setItem(LS, JSON.stringify(Object.assign({},state,{_view:view,_dirty:false}))); }catch(e){}
   }catch(e){ badge('Not saved: no connection. Retrying…',true); clearTimeout(saveTimer); saveTimer=setTimeout(syncNow,5000); }
@@ -371,7 +397,7 @@ async function loadList(){
       const d=document.createElement('div'); d.className='lrow';
       const st=x.completedAt?'<span class="pill done">Complete</span>':'<span class="pill prog">'+x.done+' / '+x.total+'</span>';
       d.innerHTML='<div style="flex:1"><b>'+esc(x.address)+'</b><div class="meta">'+esc(x.inspector||'')+(x.created?' · started '+esc(x.created):'')+
-        (x.completedAt?' · completed '+esc(x.completed):'')+' · '+x.flags+' flagged'+(x.added?' · '+x.added+' added':'')+'</div></div>'+st;
+        (x.completedAt?' · completed '+esc(x.completed):'')+' · '+x.flags+' flagged'+(x.added?' · '+x.added+' added':'')+(x.supplies?' · '+x.supplies+' supplies':'')+'</div></div>'+st;
       d.onclick=()=>openJob(x.job);
       box.appendChild(d);
     });
@@ -381,7 +407,7 @@ async function openJob(job){
   try{
     const r=await fetch('api/load/'+job); const j=await r.json(); if(!r.ok) throw new Error(j.error);
     state=Object.assign(blank(), j.state); pm=j.photoMeta||{};
-    ['marks','overview','custom'].forEach(k=>{ state[k]=state[k]||{}; }); state.addenda=state.addenda||[];
+    ['marks','overview','custom'].forEach(k=>{ state[k]=state[k]||{}; }); state.addenda=state.addenda||[]; state.supplies=state.supplies||[];
     try{ localStorage.setItem(LS, JSON.stringify(Object.assign({},state,{_view:view,_dirty:false}))); }catch(e){}
     if(state.completedAt) openDone(); else if(state.sections&&state.sections.length){ show('walk'); renderWalk(); } else { fillSetup(); show('setup'); }
   }catch(e){ alert('Could not open that inspection: '+e.message); }
@@ -654,6 +680,7 @@ function covered(it){ const c=it.coveredBy; return !!(c&&state.marks[c]&&state.m
 function totals(){ let t=0,d=0; (state.sections||[]).forEach(s=>s.items.forEach(i=>{ t++; if(covered(i)||(state.marks[i.key]&&state.marks[i.key].s)) d++; })); return {t,d}; }
 function secMissing(s){ return missingList().filter(m=>m.sec===state.sections.indexOf(s)).length; }
 function renderWalk(){
+  supBtnLabel();
   const s=state.sections[state.idx];
   $('secname').textContent=s.name;
   const tt=totals();
@@ -751,7 +778,7 @@ function missingList(){
   });
   return out;
 }
-function openFinish(){ show('finish'); $('extranotes').value=state.extra||''; renderFinish(); }
+function openFinish(){ show('finish'); $('extranotes').value=state.extra||''; renderFinish(); renderFinSup(); }
 function renderFinish(list){
   const miss=list||missingList(); const box=$('missbox');
   if(!miss.length){ box.innerHTML='<div class="stamp">Everything is checked, every flag has a note or photo, and every room has a photo. Ready to complete.</div>'; $('completebtn').disabled=false; return; }
@@ -786,10 +813,11 @@ function openDone(){
 }
 function setTab(t){
   tab=t; document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
-  ['sow','fu','add'].forEach(k=>$('t-'+k).classList.toggle('hide',k!==t));
+  ['sow','fu','add','sup'].forEach(k=>$('t-'+k).classList.toggle('hide',k!==t));
   clearInterval(fuTimer);
   if(t==='fu'){ loadFollowup(); fuTimer=setInterval(()=>{ if(view==='done'&&tab==='fu'&&!document.hidden) loadFollowup(); },15000); }
   if(t==='add') renderAdd();
+  if(t==='sup') renderSupplies($('supdone'),true);
 }
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
 
@@ -897,11 +925,104 @@ document.querySelectorAll('.archivebtn').forEach(b=>b.onclick=async()=>{
   state=blank(); show('home'); loadList();
 });
 
+/* ---------- supplies used (billed to the owner) ---------- */
+function supLive(){ return (state.supplies||[]).filter(x=>!x.deleted); }
+function supTotal(){ return supLive().reduce((n,x)=>n+(+x.qty||1),0); }
+function mergeSupplies(server){
+  // keep what was typed on this phone while the save was out; take the server's stamps and other phones' lines
+  const mine={}; (state.supplies||[]).forEach(x=>{ mine[x.id]=x; });
+  const out=server.map(x=>{ const m=mine[x.id]; return m?Object.assign({},x,{qty:m.qty,detail:m.detail,name:m.name,deleted:!!(m.deleted||x.deleted)}):x; });
+  Object.values(mine).forEach(x=>{ if(!server.some(y=>y.id===x.id)) out.push(x); });
+  state.supplies=out;
+}
+function supBtnLabel(){ const n=supTotal(); $('supbtn').textContent=n?('Supplies used (bill to owner): '+n+' item'+(n===1?'':'s')):'+ Log supplies used (detectors, bulbs, filters, keys…)'; }
+function supCatalog(k){ return SUPPLIES.find(s=>s.key===k)||SUPPLIES[SUPPLIES.length-1]; }
+function supFind(id){ return (state.supplies||[]).find(s=>s.id===id); }
+function addSupply(key, box, emailToo){
+  let name='';
+  if(key==='other'){ name=(prompt('What was used? (e.g. "Toilet flapper", "Outlet covers")')||'').trim().slice(0,60); if(!name) return; }
+  let x=key==='other'?null:supLive().find(s=>s.item===key);
+  if(x){ x.qty=Math.min(999,(+x.qty||1)+1); }
+  else{ x={id:newId(12),item:key,name:key==='other'?name:supCatalog(key).name,qty:1,detail:'',by:me()||state.inspector||''}; state.supplies.push(x); }
+  save(); renderSupplies(box,emailToo,x.id);
+}
+function removeSupply(id, box, emailToo){
+  const x=supFind(id); if(!x) return;
+  if(!confirm('Remove '+x.name+' from the supplies list?')) return;
+  x.deleted=true; save(); renderSupplies(box,emailToo);
+}
+function renderSupplies(box, emailToo, flashId){
+  box.innerHTML='';
+  const intro=document.createElement('div');
+  intro.innerHTML='<h2 style="font-size:17px;margin:4px 0 2px">Supplies used</h2><div class="hint">Log anything you install or use so the owner gets billed. Tap an item once for each one (tap again for another), and put the size or type in its box.</div>';
+  box.appendChild(intro);
+  const chips=document.createElement('div'); chips.className='chips';
+  SUPPLIES.forEach(s=>{ const b=document.createElement('button'); b.type='button'; b.textContent=(s.key==='other'?'+ Other…':'+ '+s.name); b.onclick=()=>addSupply(s.key,box,emailToo); chips.appendChild(b); });
+  box.appendChild(chips);
+  const live=supLive();
+  if(!live.length){ const e=document.createElement('div'); e.className='hint'; e.style.marginTop='12px'; e.textContent='Nothing logged yet.'; box.appendChild(e); }
+  live.forEach(x=>{
+    const id=x.id;
+    const d=document.createElement('div'); d.className='supl'+(id===flashId?' flash':'');
+    const r1=document.createElement('div'); r1.className='row1';
+    const nm=document.createElement('div'); nm.className='nm'; nm.textContent=x.name; r1.appendChild(nm);
+    const cnt=document.createElement('div'); cnt.className='cnt';
+    const minus=document.createElement('button'); minus.type='button'; minus.textContent='−'; minus.setAttribute('aria-label','One fewer');
+    const q=document.createElement('b'); q.textContent=x.qty;
+    const plus=document.createElement('button'); plus.type='button'; plus.textContent='+'; plus.setAttribute('aria-label','One more');
+    // look the line up again on every tap: a cloud save can swap in a fresh copy of the list
+    minus.onclick=()=>{ const y=supFind(id); if(!y) return; if(y.qty>1){ y.qty--; q.textContent=y.qty; save(); refreshSupCounts(box); } else removeSupply(id,box,emailToo); };
+    plus.onclick=()=>{ const y=supFind(id); if(!y) return; if(y.qty<999){ y.qty++; q.textContent=y.qty; save(); refreshSupCounts(box); } };
+    cnt.append(minus,q,plus); r1.appendChild(cnt); d.appendChild(r1);
+    const inp=document.createElement('input'); inp.type='text'; inp.maxLength=80; inp.value=x.detail||'';
+    inp.placeholder=(x.item==='other'?'Size, type or where':supCatalog(x.item).detail);
+    inp.oninput=()=>{ const y=supFind(id); if(y){ y.detail=inp.value; save(); } }; d.appendChild(inp);
+    const meta=document.createElement('div'); meta.className='meta';
+    const sp=document.createElement('span'); sp.textContent=x.at?('Logged '+fmtTs(x.at)+(x.by?' by '+x.by:'')):(x.by?'Logged by '+x.by:''); meta.appendChild(sp);
+    const rm=document.createElement('button'); rm.type='button'; rm.className='x'; rm.textContent='Remove';
+    rm.onclick=()=>removeSupply(id,box,emailToo);
+    meta.appendChild(rm); d.appendChild(meta); box.appendChild(d);
+  });
+  const tot=document.createElement('div'); tot.className='suptot'; tot.id=box.id+'_tot'; box.appendChild(tot); refreshSupCounts(box);
+  if(emailToo){
+    const c=document.createElement('div'); c.className='card';
+    c.innerHTML='<b>Send the list to the office to bill the owner</b>'+(state.suppliesEmailedAt?'<div class="sum">Last emailed '+esc(fmtTs(state.suppliesEmailedAt))+'</div>':'')+
+      '<div class="emailrow" style="margin-top:8px"></div><div class="supmsg"></div>';
+    const row=c.querySelector('.emailrow');
+    ['info','admin'].forEach(t=>{ const b=document.createElement('button'); b.className='emailbtn'; b.type='button'; b.textContent=t+'@dspropertiesnc.com';
+      b.onclick=()=>emailSupplies(t,b,c.querySelector('.supmsg')); row.appendChild(b); });
+    box.appendChild(c);
+  }
+  supBtnLabel();
+}
+function refreshSupCounts(box){ const t=$(box.id+'_tot'); const n=supTotal(); if(t) t.textContent=n?(n+' item'+(n===1?'':'s')+' logged'):''; supBtnLabel(); }
+async function emailSupplies(target,btn,msg){
+  if(!supLive().length){ msg.innerHTML='<div class="warn">Nothing logged yet.</div>'; return; }
+  const label=btn.textContent; btn.disabled=true; btn.textContent='Sending…'; msg.innerHTML='';
+  try{
+    await syncNow(); if(dirty) throw new Error('Could not save to the cloud. Check your connection and try again.');
+    const r=await fetch('supplies/email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job:state.job,target,by:me()})});
+    const j=await r.json(); if(!r.ok) throw new Error(j.error||'Failed to send');
+    state.suppliesEmailedAt=new Date().toISOString(); btn.classList.add('sent'); btn.textContent='Sent ✓';
+  }catch(e){ btn.disabled=false; btn.textContent=label; msg.innerHTML='<div class="warn">'+esc(e.message)+'</div>'; }
+}
+function openSupSheet(){ renderSupplies($('supsheetbox'),false); $('supsheet').classList.remove('hide'); }
+function closeSupSheet(){ $('supsheet').classList.add('hide'); supBtnLabel(); if(view==='finish') renderFinSup(); }
+function renderFinSup(){
+  const n=supTotal(), box=$('finsup');
+  box.innerHTML='<h3>Supplies used (bill to owner)</h3><p class="sh" style="margin:0">'+(n?(n+' item'+(n===1?'':'s')+' logged: '+esc(supLive().map(x=>x.qty+' '+x.name).join(', '))+'.')
+    :'Did you install detectors or an extinguisher, change bulbs or filters, rekey or make keys? Log them so the owner gets billed.')+'</p>';
+  const b=document.createElement('button'); b.type='button'; b.className='supbtn'; b.textContent=n?'Review or add supplies':'+ Log supplies used'; b.onclick=openSupSheet; box.appendChild(b);
+}
+$('supbtn').onclick=openSupSheet;
+$('supclose').onclick=closeSupSheet;
+$('supsheet').onclick=e=>{ if(e.target===$('supsheet')) closeSupSheet(); };
+
 /* ---------- boot ---------- */
 (function boot(){
   let saved=null; try{ saved=JSON.parse(localStorage.getItem(LS)||'null'); }catch(e){}
   if(saved&&saved.job&&saved.v===2){
-    state=Object.assign(blank(),saved); ['marks','overview','custom'].forEach(k=>{ state[k]=state[k]||{}; }); state.addenda=state.addenda||[];
+    state=Object.assign(blank(),saved); ['marks','overview','custom'].forEach(k=>{ state[k]=state[k]||{}; }); state.addenda=state.addenda||[]; state.supplies=state.supplies||[];
     const v=saved._view;
     if(saved._dirty&&state.started) syncNow();
     // The phone camera can reload the page mid-walk: come straight back to where we were.

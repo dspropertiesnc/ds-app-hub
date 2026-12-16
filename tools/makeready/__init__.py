@@ -7,7 +7,9 @@ Flow: setup (what the property has) -> walk every item (OK / Needs attention /
 N/A; flags need a note, quantity and photo; every room needs a wide photo) ->
 mark complete (timestamped; locks the original walk) -> Scope of Work by room
 or by trade. Items found later go in "Added after original scope" so the
-contractor bids them separately.
+contractor bids them separately. Supplies the inspector installs or uses (detectors,
+bulbs, filters, keys...) are logged with counts any time, even after completion, and
+emailed to the office so the owner gets billed; they never print on the Scope of Work.
 """
 import os, re, uuid, json, tempfile, threading, datetime, gc
 try:
@@ -90,7 +92,7 @@ def _photo_meta(job):
 # --------------------------------------------------------------------------
 @bp.route("/")
 def index():
-    return render_template("makeready.html", profile=CL.PROFILE, trades=CL.TRADES)
+    return render_template("makeready.html", profile=CL.PROFILE, trades=CL.TRADES, supplies=CL.SUPPLIES)
 
 
 @bp.route("/sections", methods=["POST"])
@@ -122,7 +124,7 @@ def api_list():
         out.append({"job": job, "address": st.get("address") or "(no address)", "inspector": st.get("inspector") or "",
                     "createdAt": st.get("createdAt"), "updatedAt": st.get("updatedAt"),
                     "completedAt": st.get("completedAt"), "done": done, "total": total, "flags": flags,
-                    "added": len(st.get("addenda") or []),
+                    "added": len(st.get("addenda") or []), "supplies": sum(x["qty"] for x in supplies_live(st)),
                     "created": sow.fmt_date(st.get("createdAt")), "completed": sow.fmt_ts(st.get("completedAt"))})
     out.sort(key=lambda r: r.get("updatedAt") or "", reverse=True)
     return jsonify({"inspections": out[:200]})
@@ -159,6 +161,7 @@ def api_save():
         st["history"] = cur.get("history") or []
         st["done"] = cur.get("done") or {}           # check-offs change only through /api/check
         st["archived"] = cur.get("archived") or False  # only /api/archive changes this
+        st["suppliesEmailedAt"] = cur.get("suppliesEmailedAt")  # only /supplies/email changes this
         if cur.get("completedAt"):
             for k in LOCKED_KEYS:          # the original walk is locked once complete
                 if k in cur:
@@ -175,11 +178,42 @@ def api_save():
             a["addedAt"] = (prev.get(aid) or {}).get("addedAt") or now
             adds.append(a)
         st["addenda"] = adds
+        st["supplies"] = _merge_supplies(cur.get("supplies"), st.get("supplies"), now)
         st.pop("photoMeta", None)
         _jdir(job)
         _write_json(os.path.join(STORE, job, "state.json"), st)
     return jsonify({"ok": True, "createdAt": st["createdAt"], "completedAt": st.get("completedAt"),
-                    "addenda": adds})
+                    "addenda": adds, "supplies": st["supplies"]})
+
+
+def _merge_supplies(prev_list, incoming_list, now):
+    """Supplies used (billed to the owner). Union by id like added items, so two phones logging at once don't
+    erase each other; the latest edit of a line wins, the server keeps the first logged time, and a
+    removed line stays removed. Not locked by completion: supplies get logged during the turn too."""
+    prev = {}
+    for x in prev_list or []:
+        if isinstance(x, dict) and x.get("id"):
+            prev[x["id"]] = x
+    incoming = {}
+    for x in incoming_list or []:
+        c = CL.clean_supply(x)
+        if c:
+            incoming[c["id"]] = c
+    out = []
+    for sid in list(prev) + [k for k in incoming if k not in prev]:
+        x = dict(incoming.get(sid) or prev[sid])
+        old = prev.get(sid) or {}
+        if old.get("deleted"):
+            x["deleted"] = True
+        x["at"] = old.get("at") or now
+        if old.get("by") and not x.get("by"):
+            x["by"] = old["by"]
+        out.append(x)
+    return out[:300]
+
+
+def supplies_live(st):
+    return [x for x in st.get("supplies") or [] if isinstance(x, dict) and not x.get("deleted")]
 
 
 @bp.route("/api/archive", methods=["POST"])
@@ -422,3 +456,62 @@ def email():
     except Exception as e:
         return jsonify({"error": str(e)}), 502
     return jsonify({"ok": True, "sent_to": recipients})
+
+
+# --------------------------------------------------------------------------
+# Supplies used: email the list to the office so the owner gets billed
+# --------------------------------------------------------------------------
+def _h(t):
+    return (str(t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def supplies_email(st):
+    """(subject, text, html) for the supplies-used list of one inspection."""
+    live = supplies_live(st)
+    address = st.get("address") or "the property"
+    started = sow.fmt_date(st.get("createdAt"))
+    who = st.get("inspector") or ""
+    total = sum(x["qty"] for x in live)
+    subject = "Supplies used: %s (bill to owner)" % address
+    head = "Supplies used at %s during the make-ready%s%s. Please bill the owner for these." % (
+        address, (" inspection started " + started) if started else "", (" by " + who) if who else "")
+    rows = []
+    for x in live:
+        rows.append((x["qty"], x["name"], x.get("detail") or "",
+                     ("%s%s" % (sow.fmt_ts(x.get("at")), (" by " + x["by"]) if x.get("by") else ""))))
+    text = head + "\n\n" + "\n".join("%d x %s%s  (logged %s)" % (q, n, (": " + d) if d else "", w) for q, n, d, w in rows)
+    text += "\n\n%d item%s in total.\n\nSent from the Make-Ready Inspection on the D&S tools hub." % (total, "" if total == 1 else "s")
+    cell = 'style="padding:6px 10px;border-bottom:1px solid #e6e0d6;text-align:left;vertical-align:top"'
+    html = ['<p>%s</p><table style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px">' % _h(head),
+            '<tr><th %s>Qty</th><th %s>Item</th><th %s>Details</th><th %s>Logged</th></tr>' % (cell, cell, cell, cell)]
+    for q, n, d, w in rows:
+        html.append("<tr><td %s>%d</td><td %s>%s</td><td %s>%s</td><td %s>%s</td></tr>" % (
+            cell, q, cell, _h(n), cell, _h(d), cell, _h(w)))
+    html.append('</table><p>%d item%s in total.</p><p style="color:#666;font-size:12px">Sent from the Make-Ready '
+                'Inspection on the D&amp;S tools hub.</p>' % (total, "" if total == 1 else "s"))
+    return subject, text, "".join(html)
+
+
+@bp.route("/supplies/email", methods=["POST"])
+def supplies_email_route():
+    data = request.get_json(silent=True) or {}
+    job = _safe_id(data.get("job"))
+    recipients = EMAIL_TARGETS.get(data.get("target"))
+    st = _load(job) if job else None
+    if not st or not recipients:
+        return jsonify({"error": "Bad request."}), 400
+    if not supplies_live(st):
+        return jsonify({"error": "No supplies logged yet."}), 400
+    subject, text, html = supplies_email(st)
+    try:
+        mailer.send(recipients, subject, text, html=html,
+                    from_addr=os.getenv("PUNCHLIST_FROM") or os.getenv("SMTP_FROM"))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
+    with _lock:
+        st = _load(job)
+        st.setdefault("history", []).append({"at": sow.now_iso(), "event": "supplies emailed",
+                                             "to": recipients, "by": (data.get("by") or "")[:60]})
+        st["suppliesEmailedAt"] = sow.now_iso()
+        _write_json(os.path.join(STORE, job, "state.json"), st)
+    return jsonify({"ok": True, "sent_to": recipients, "emailed": sow.fmt_ts(st["suppliesEmailedAt"])})
