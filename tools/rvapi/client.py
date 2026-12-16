@@ -19,13 +19,13 @@ Safety nets, because a scheduled task can time out and retry:
     never makes a second bill: it returns the first one, and only finishes the approve step if that failed.
   * upload_file remembers (object, sha256 of the bytes) and won't attach the same file to the same record twice.
 """
-import os, json, base64, time, hashlib, secrets, threading, uuid
+import os, re, json, base64, time, hashlib, secrets, threading, uuid
 import urllib.request, urllib.parse, urllib.error
 
 from ..renewals import rentvine as base
 
 OBJECT_TYPES = {"lease": 4, "bill": 5, "property": 6, "unit": 7, "work_order": 16, "inspection": 17,
-                "contact": 3, "appliance": 24}
+                "contact": 3, "appliance": 24, "application": 20}
 MAX_UPLOAD = 25 * 1024 * 1024
 SLOT_MINUTES = 30
 
@@ -488,16 +488,66 @@ def start_upload(object_type, object_id, filename, public_base):
                    "with the Rentvine file id)." % url}
 
 
-def take_slot(slot):
-    """Mark a slot used and return it, or None if unknown, used or expired."""
+def take_slot(slot, kind="upload"):
+    """Mark a slot used and return it, or None if unknown, used, expired or of another kind."""
     with _lock:
         d = _load()
         s = d["slots"].get(slot)
-        if not s or s.get("used") or s.get("expires", 0) < time.time():
+        if not s or s.get("used") or s.get("expires", 0) < time.time() or (s.get("kind") or "upload") != kind:
             return None
         s["used"] = True
         _save(d)
         return dict(s)
+
+
+# ---------------- one-time download links (a PDF the hub made, e.g. a screening record) ----------------
+def _files_dir():
+    return os.path.join(os.path.dirname(_db_path()) or ".", "rvapi_files")
+
+
+def store_download(data, filename, public_base):
+    slot = secrets.token_urlsafe(24)
+    os.makedirs(_files_dir(), exist_ok=True)
+    with open(os.path.join(_files_dir(), slot), "wb") as f:
+        f.write(data)
+    with _lock:
+        d = _load()
+        _prune(d)
+        d["slots"][slot] = {"kind": "download", "filename": (filename or "file.pdf").strip()[:180],
+                            "expires": time.time() + SLOT_MINUTES * 60, "used": False}
+        _save(d)
+    _sweep_files()
+    return "%s/rentvine/download/%s" % (public_base.rstrip("/"), slot)
+
+
+def _sweep_files():
+    """Delete stored download files whose link is gone (used, expired and pruned)."""
+    try:
+        with _lock:
+            live = {k for k, v in _load()["slots"].items() if v.get("kind") == "download" and not v.get("used")
+                    and v.get("expires", 0) > time.time()}
+        for name in os.listdir(_files_dir()):
+            if name not in live:
+                os.remove(os.path.join(_files_dir(), name))
+    except OSError:
+        pass
+
+
+def take_download(slot):
+    """Return (bytes, filename) once, then the link is spent; None if unknown, used or expired."""
+    if not re.match(r"^[A-Za-z0-9_\-]{10,64}$", slot or ""):
+        return None
+    s = take_slot(slot, "download")
+    if not s:
+        return None
+    path = os.path.join(_files_dir(), slot)
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+        os.remove(path)
+    except OSError:
+        return None
+    return data, s.get("filename") or "file.pdf"
 
 
 def status():

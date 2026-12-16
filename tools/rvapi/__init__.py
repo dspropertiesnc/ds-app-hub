@@ -3,6 +3,7 @@
   1. MCP endpoint /rentvine/mcp/<RENTVINE_MCP_TOKEN>: create + approve bills, attach files (see mcp.py).
   2. One-time upload links /rentvine/upload/<slot> from rentvine_start_upload, so a task can curl a big PDF
      straight to Rentvine through the hub without the file passing through the chat.
+  3. One-time download links /rentvine/download/<slot> for PDFs the hub makes (screening_record).
 
 Both are outside the team password (each checks its own secret). The Rentvine key stays on Render.
 """
@@ -46,3 +47,14 @@ def upload(slot):
         return jsonify(res)
     except Exception as e:
         return jsonify({"error": str(e)}), 502
+
+
+@bp.route("/download/<slot>", methods=["GET"])
+def download(slot):
+    got = client.take_download(slot)
+    if not got:
+        return jsonify({"error": "This download link is unknown, already used or expired."}), 410
+    data, filename = got
+    safe = filename.replace('"', "").replace("\r", "").replace("\n", "")
+    return Response(data, mimetype="application/pdf" if safe.lower().endswith(".pdf") else "application/octet-stream",
+                    headers={"Content-Disposition": 'attachment; filename="%s"' % safe, "Cache-Control": "no-store"})

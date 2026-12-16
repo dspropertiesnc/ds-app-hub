@@ -226,8 +226,65 @@ class TestRoutes(unittest.TestCase):
         self.assertIn(b"Content-Type: image/png", rv.posts("/files")[0][3])
 
 
-if __name__ == "__main__":
-    unittest.main()
+
+
+class TestScreeningRecord(unittest.TestCase):
+    INP = {"property": "2608 Fore St, Greensboro, NC 27407", "applicantNames": "Lashanda T Harris", "rent": 1150,
+           "incomes": ["961.34"], "credits": ["612"], "historyMonths": "0", "collections": "none",
+           "collectionsBalance": "0", "dti": "81.75", "filings": 0, "boomScore": 7.5,
+           "prechecks": {"allAdults": True, "identity": True}}
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+        os.environ["RVAPI_DB"] = os.path.join(self.tmp, "rvapi.json")
+
+    def test_dry_run_scores_like_the_page(self):
+        from tools.rvapi import mcp
+        out = mcp.call("screening_record", {"inputs": self.INP, "dry_run": True})
+        self.assertEqual(out["score"], 4.9)
+        self.assertEqual(out["band"], "Lower Conditional")
+        self.assertTrue(out["guarantee_required"])
+        self.assertNotIn("download_url", out)
+
+    def test_incomplete_file_makes_no_record(self):
+        from tools.rvapi import mcp
+        inp = dict(self.INP, historyMonths="")
+        with self.assertRaises(ValueError) as e:
+            mcp.call("screening_record", {"inputs": inp})
+        self.assertIn("months of rental/mortgage history", str(e.exception))
+
+    def test_notes_with_birth_date_refused(self):
+        from tools.rvapi import mcp
+        with self.assertRaises(ValueError):
+            mcp.call("screening_record", {"inputs": self.INP, "notes": "born 1988-06-11"})
+
+    def test_record_pdf_attach_and_one_time_download(self):
+        from tools.rvapi import mcp, client
+        import app as hub
+        calls = []
+        with mock.patch.object(client, "upload_file", side_effect=lambda *a, **k: calls.append(a) or
+                          {"already_attached": False, "object_id": 206, "filename": a[2], "file_id": 9}):
+            out = mcp.call("screening_record", {"inputs": self.INP, "application_id": 206,
+                                                "notes": "Job income not verified yet; move-in 2027-01-01."})
+        self.assertEqual(out["filename"], "Screening Record pre-decision - 2608 Fore St - Harris.pdf")
+        self.assertEqual(calls[0][0], "application")
+        self.assertEqual(calls[0][1], 206)
+        self.assertTrue(calls[0][3].startswith(b"%PDF"))
+        path = "/rentvine/download/" + out["download_url"].rsplit("/", 1)[1]
+        c = hub.app.test_client()
+        r1 = c.get(path)
+        self.assertEqual(r1.status_code, 200)
+        self.assertTrue(r1.data.startswith(b"%PDF"))
+        self.assertIn("pre-decision", r1.headers["Content-Disposition"])
+        self.assertEqual(c.get(path).status_code, 410)          # one use
+        # a download link can't be used as an upload link, and trying doesn't spend it
+        out2 = mcp.call("screening_record", {"inputs": self.INP})
+        slot2 = out2["download_url"].rsplit("/", 1)[1]
+        r = c.post("/rentvine/upload/" + slot2, data={"file": (io.BytesIO(b"x"), "x.pdf")},
+                   content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 410)
+        self.assertEqual(c.get("/rentvine/download/" + slot2).status_code, 200)
 
 
 class FakeCredits:
@@ -325,3 +382,6 @@ class TestCredits(unittest.TestCase):
             out = mcp.call("rentvine_list_credits", {})
         self.assertEqual(out[0]["credit_id"], 8017)
         self.assertEqual(out[0]["portfolio_ledger_id"], "10")
+
+if __name__ == "__main__":
+    unittest.main()
