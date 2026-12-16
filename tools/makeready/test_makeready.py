@@ -183,3 +183,55 @@ before = {it["key"] for s in CL.build({"bedrooms": 5}) for it in s["items"]}
 after = {it["key"] for s in CL.build({"bedrooms": 6}) for it in s["items"]}
 assert before <= after and any(k.startswith("bed6:") for k in after - before)
 print("added-areas checks OK")
+
+# Supplies used (billed to the owner): logged any time, merged across phones, editable after completion.
+from unittest import mock
+from tools import makeready as MR
+sj = "cd" * 16
+base = {"job": sj, "started": True, "address": "2608 Fore St", "inspector": "Brooks", "sections": [], "marks": {}}
+r = c.post("/makeready/api/save", json={"state": dict(base, supplies=[
+    {"id": "s1", "item": "smoke", "qty": 2, "detail": "10-year, Bed 1 + Bed 2", "by": "Brooks"},
+    {"id": "s2", "item": "filter", "qty": "1", "detail": "16x25x1"},
+    {"id": "s3", "item": "other", "name": "Toilet flapper", "qty": 1},
+    {"id": "bad id!", "item": "smoke", "qty": 1},                     # dropped: bad id
+    {"id": "s4", "item": "nope", "name": "", "qty": 5000}])}).get_json()   # unknown item -> Other, qty capped
+sup = {x["id"]: x for x in r["supplies"]}
+assert set(sup) == {"s1", "s2", "s3", "s4"}, sup
+assert sup["s1"]["name"] == "Smoke detector" and sup["s1"]["qty"] == 2 and sup["s1"]["at"]
+assert sup["s3"]["name"] == "Toilet flapper" and sup["s4"]["item"] == "other" and sup["s4"]["qty"] == 999
+first_at = sup["s1"]["at"]
+# a second phone that only knows about its own new line doesn't erase the others
+r = c.post("/makeready/api/save", json={"state": dict(base, supplies=[{"id": "s5", "item": "keys", "qty": 3, "by": "Katie"}])}).get_json()
+assert {x["id"] for x in r["supplies"]} == {"s1", "s2", "s3", "s4", "s5"}
+# edits win, the first logged time stays, a removal sticks
+r = c.post("/makeready/api/save", json={"state": dict(base, supplies=[{"id": "s1", "item": "smoke", "qty": 3, "detail": "3 total"},
+                                                                       {"id": "s4", "item": "other", "name": "x", "deleted": True}])}).get_json()
+s1 = [x for x in r["supplies"] if x["id"] == "s1"][0]
+assert s1["qty"] == 3 and s1["at"] == first_at and s1["by"] == "Brooks"
+r = c.post("/makeready/api/save", json={"state": dict(base, supplies=[{"id": "s4", "item": "other", "name": "x"}])}).get_json()
+assert [x for x in r["supplies"] if x["id"] == "s4"][0]["deleted"]
+row = [x for x in c.get("/makeready/api/list").get_json()["inspections"] if x["job"] == sj][0]
+assert row["supplies"] == 3 + 1 + 1 + 3, row        # s4 removed
+# still editable after the inspection is complete (the walk itself locks, supplies don't)
+st = c.get("/makeready/api/load/" + sj).get_json()["state"]
+st["completedAt"] = "2026-12-15T12:00:00Z"
+MR._write_json(os.path.join(MR.STORE, sj, "state.json"), st)
+r = c.post("/makeready/api/save", json={"state": dict(base, address="changed", supplies=[{"id": "s6", "item": "bulbs", "qty": 6, "detail": "LED A19"}])}).get_json()
+st = c.get("/makeready/api/load/" + sj).get_json()["state"]
+assert st["address"] == "2608 Fore St" and any(x["id"] == "s6" for x in st["supplies"])
+# email to the office: html table, only live lines, history stamped
+sent = {}
+with mock.patch.object(MR.mailer, "send", side_effect=lambda to, subj, body, *a, **k: sent.update(to=to, subj=subj, body=body, html=k.get("html"))):
+    r = c.post("/makeready/supplies/email", json={"job": sj, "target": "info", "by": "Brooks"})
+assert r.status_code == 200, r.get_json()
+assert sent["to"] == ["info@dspropertiesnc.com"] and sent["subj"] == "Supplies used: 2608 Fore St (bill to owner)"
+assert "3 x Smoke detector: 3 total" in sent["body"] and "6 x Light bulbs: LED A19" in sent["body"]
+assert "Toilet flapper" in sent["html"] and "16x25x1" in sent["html"] and "nope" not in sent["body"]
+assert "14 items in total" in sent["body"], sent["body"]
+st = c.get("/makeready/api/load/" + sj).get_json()["state"]
+assert st["suppliesEmailedAt"] and st["history"][-1]["event"] == "supplies emailed"
+# a later save from a phone can't wipe the emailed stamp
+c.post("/makeready/api/save", json={"state": dict(base)})
+assert c.get("/makeready/api/load/" + sj).get_json()["state"]["suppliesEmailedAt"]
+assert c.post("/makeready/supplies/email", json={"job": sj, "target": "nobody"}).status_code == 400
+print("supplies checks OK")

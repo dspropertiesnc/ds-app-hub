@@ -627,5 +627,40 @@ def standard_lines(profile=None, contractor=None, marks=None):
     return out
 
 
+# Supplies the inspector installs or uses during the turn, logged with a count so the owner gets billed.
+# "detail" is the placeholder for the size/type box. Order = order of the quick-add buttons.
+SUPPLIES = [
+    {"key": "smoke", "name": "Smoke detector", "detail": "e.g. 10-year sealed battery, Bedroom 2"},
+    {"key": "co", "name": "CO detector", "detail": "e.g. plug-in, hallway"},
+    {"key": "combo", "name": "Smoke/CO combo detector", "detail": "e.g. Level 2 hallway"},
+    {"key": "extinguisher", "name": "Fire extinguisher", "detail": "e.g. 2.5 lb ABC, kitchen"},
+    {"key": "bulbs", "name": "Light bulbs", "detail": "e.g. LED A19 60W"},
+    {"key": "filter", "name": "HVAC filter", "detail": "size, e.g. 16x25x1"},
+    {"key": "keys", "name": "Keys made", "detail": "e.g. front and back door"},
+    {"key": "rekey", "name": "Locks rekeyed", "detail": "e.g. front, back, garage entry"},
+    {"key": "batteries", "name": "Batteries", "detail": "e.g. 9V for detectors"},
+    {"key": "other", "name": "Other", "detail": "what it is, size, where"},
+]
+SUPPLY_NAMES = {s["key"]: s["name"] for s in SUPPLIES}
+
+
+def clean_supply(x):
+    """One logged supply line from the browser -> safe stored form, or None."""
+    if not isinstance(x, dict):
+        return None
+    sid = str(x.get("id") or "")
+    if not sid or len(sid) > 40 or not all(c.isalnum() for c in sid):
+        return None
+    key = x.get("item") if x.get("item") in SUPPLY_NAMES else "other"
+    name = str(x.get("name") or "").strip()[:60] if key == "other" else SUPPLY_NAMES[key]
+    try:
+        qty = int(float(x.get("qty") or 1))
+    except (TypeError, ValueError):
+        qty = 1
+    return {"id": sid, "item": key, "name": name or "Other", "qty": max(1, min(qty, 999)),
+            "detail": str(x.get("detail") or "").strip()[:80], "by": str(x.get("by") or "").strip()[:60],
+            "deleted": bool(x.get("deleted"))}
+
+
 def total_items(sections):
     return sum(len(s["items"]) for s in sections)
