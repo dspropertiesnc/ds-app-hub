@@ -226,8 +226,6 @@ class TestRoutes(unittest.TestCase):
         self.assertIn(b"Content-Type: image/png", rv.posts("/files")[0][3])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TestScreeningRecord(unittest.TestCase):
@@ -287,3 +285,103 @@ class TestScreeningRecord(unittest.TestCase):
                    content_type="multipart/form-data")
         self.assertEqual(r.status_code, 410)
         self.assertEqual(c.get("/rentvine/download/" + slot2).status_code, 200)
+
+
+class FakeCredits:
+    """Answers like Rentvine's Money Out > Credits endpoints (captured Dec 14, 2026)."""
+    def __init__(self):
+        self.calls = []
+        self.rows = [{"transaction": {"transactionID": "8017", "contactID": "1", "primaryLedgerID": "10",
+                                      "propertyID": "160", "unitID": "177", "chargeAccountID": "121",
+                                      "amount": "30.63", "amountAllocated": "30.63", "datePosted": "2026-11-29",
+                                      "reference": "112-2332300-6114668", "description": "Faucet", "isVoided": "0"},
+                      "property": {"address": "2000 North Holden Road"}}]
+        self.next_id = 8826
+
+    def __call__(self, method, path, params=None, body=None, content_type="application/json"):
+        self.calls.append((method, path, params, body))
+        if method == "GET" and path == "/accounting/bills/credits":
+            return 200, list(reversed(self.rows))
+        if method == "POST" and path == "/accounting/bills/credits":
+            for c in body["credits"]:
+                self.rows.append({"transaction": {
+                    "transactionID": str(self.next_id), "contactID": body["payeeContactID"], "primaryLedgerID": "10",
+                    "propertyID": "160", "unitID": "177", "chargeAccountID": c["chargeAccountID"],
+                    "amount": c["amount"], "amountAllocated": "0.00", "datePosted": body["datePosted"],
+                    "reference": c["reference"], "description": c["description"], "isVoided": "0"},
+                    "property": {"address": "2000 North Holden Road"}})
+                self.next_id += 1
+            return 200, {"success": True}
+        if method == "GET" and path.startswith("/accounting/bills/credits/"):
+            return 200, {"transaction": {"transactionID": path.rsplit("/", 1)[1]}}
+        return 404, "not found"
+
+
+CREDIT = {"idempotency_key": "rvinv:478", "payee_contact_id": 1, "date_posted": "2026-12-14",
+          "credits": [{"ledger_id": 261, "charge_account_id": 115, "amount": "$189.81",
+                       "description": "Return: LVT flooring", "reference": "300501327261824112"}]}
+
+
+class TestCredits(unittest.TestCase):
+    def setUp(self):
+        with open(os.environ["RVAPI_DB"], "w") as f:
+            f.write("{}")
+
+    def test_body_matches_rentvine_add_credit_screen(self):
+        b = client.build_credit_body(CREDIT)
+        self.assertEqual(b, {"payeeContactID": "1", "datePosted": "2026-12-14", "description": None,
+                             "credits": [{"ledgerID": "261", "chargeAccountID": "115", "amount": "189.81",
+                                          "description": "Return: LVT flooring",
+                                          "reference": "300501327261824112"}], "attachments": []})
+
+    def test_rejects_negative_or_missing(self):
+        with self.assertRaises(ValueError):
+            client.build_credit_body(dict(CREDIT, credits=[dict(CREDIT["credits"][0], amount="-189.81")]))
+        with self.assertRaises(ValueError):
+            client.build_credit_body(dict(CREDIT, date_posted="12/14/2026"))
+        with self.assertRaises(ValueError):
+            client.create_credit(dict(CREDIT, idempotency_key=""))
+
+    def test_create_finds_new_id_and_is_idempotent(self):
+        fake = FakeCredits()
+        with mock.patch.object(client, "_once", fake):
+            r = client.create_credit(CREDIT)
+            self.assertEqual(r["credit_ids"], [8826])
+            self.assertFalse(r["duplicate_call"])
+            self.assertIn("/accounting/payables/credits/8826", r["urls"][0])
+            again = client.create_credit(CREDIT)
+        self.assertTrue(again["duplicate_call"])
+        self.assertEqual(again["credit_ids"], [8826])
+        self.assertEqual(len([c for c in fake.calls if c[0] == "POST"]), 1)
+
+    def test_refuses_credit_already_in_rentvine_under_another_key(self):
+        fake = FakeCredits()
+        with mock.patch.object(client, "_once", fake):
+            client.create_credit(CREDIT)
+            r = client.create_credit(dict(CREDIT, idempotency_key="log:abc:Lowe's.pdf"))
+        self.assertTrue(r["duplicate_call"])
+        self.assertEqual(r["credit_ids"], [8826])
+        self.assertEqual(len([c for c in fake.calls if c[0] == "POST"]), 1)
+
+    def test_different_reference_is_a_new_credit(self):
+        fake = FakeCredits()
+        with mock.patch.object(client, "_once", fake):
+            client.create_credit(CREDIT)
+            other = dict(CREDIT, idempotency_key="k2",
+                         credits=[dict(CREDIT["credits"][0], reference="999")])
+            r = client.create_credit(other)
+        self.assertFalse(r["duplicate_call"])
+        self.assertEqual(r["credit_ids"], [8827])
+
+    def test_mcp_lists_credit_tools(self):
+        names = [t["name"] for t in mcp.TOOLS]
+        for n in ("rentvine_create_credit", "rentvine_list_credits", "rentvine_get_credit"):
+            self.assertIn(n, names)
+        fake = FakeCredits()
+        with mock.patch.object(client, "_once", fake):
+            out = mcp.call("rentvine_list_credits", {})
+        self.assertEqual(out[0]["credit_id"], 8017)
+        self.assertEqual(out[0]["portfolio_ledger_id"], "10")
+
+if __name__ == "__main__":
+    unittest.main()

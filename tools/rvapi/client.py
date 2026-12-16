@@ -6,6 +6,13 @@ Uses the documented Rentvine manager API (docs.rentvine.com, version 2026.11.20)
   POST /accounting/bills/{billID}/approve   Approve Bill
   GET  /accounting/bills/{billID}           Get Bill
   POST /files?objectTypeID=&objectID=       Upload (multipart field "file"; needs Upload Files permission)
+  POST /accounting/bills/credits            Add Credit (Money Out > Credits; "credit an owner"). Not in the published
+                                            docs: it's the call Rentvine's own Add Credit screen makes (captured
+                                            Dec 14, 2026, credit 8826). Body {payeeContactID, datePosted, description,
+                                            credits: [{ledgerID, chargeAccountID, amount, description, reference}],
+                                            attachments: []}; the reply is only {"success": true}, so the new
+                                            credit's id is found by listing credits afterwards.
+  GET  /accounting/bills/credits[/{id}]     List / get credits (newest first; no server-side search)
 
 Safety nets, because a scheduled task can time out and retry:
   * create_bill takes an idempotency key (the Gmail message id, invoice id ...). A repeat call with the same key
@@ -48,6 +55,7 @@ def _load():
     d.setdefault("bills", {})
     d.setdefault("uploads", {})
     d.setdefault("slots", {})
+    d.setdefault("credits", {})
     return d
 
 
@@ -66,6 +74,9 @@ def _prune(d):
     if len(d["bills"]) > 3000:
         keep = sorted(d["bills"].items(), key=lambda kv: kv[1].get("at", 0))[-2000:]
         d["bills"] = dict(keep)
+    if len(d.get("credits", {})) > 3000:
+        keep = sorted(d["credits"].items(), key=lambda kv: kv[1].get("at", 0))[-2000:]
+        d["credits"] = dict(keep)
     if len(d["uploads"]) > 6000:
         keep = sorted(d["uploads"].items(), key=lambda kv: kv[1].get("at", 0))[-4000:]
         d["uploads"] = dict(keep)
@@ -286,6 +297,119 @@ def create_bill(a):
             result["approve_error"] = str(e)
     result["bill"] = resp
     return result
+
+
+# ---------------- owner credits (Money Out > Credits) ----------------
+CREDIT_INCLUDES = "contact,allocations,property,unit,portfolio,ledger"
+
+
+def credit_url(credit_id):
+    return "https://%s.rentvine.com/accounting/payables/credits/%s" % (base.ACCOUNT or "<account>", credit_id)
+
+
+def _rows(resp):
+    rows = resp.get("data") if isinstance(resp, dict) else resp
+    return rows if isinstance(rows, list) else []
+
+
+def _txn(row):
+    return (row.get("transaction") if isinstance(row, dict) and isinstance(row.get("transaction"), dict) else row) or {}
+
+
+def list_credits(page_size=100, page=1):
+    """Credits newest first, flattened to the fields a task needs."""
+    resp = request("GET", "/accounting/bills/credits", {"pageSize": int(page_size), "page": int(page)})
+    out = []
+    for row in _rows(resp):
+        t = _txn(row)
+        prop = row.get("property") if isinstance(row.get("property"), dict) else {}
+        out.append({"credit_id": int(t.get("transactionID") or 0), "payee_contact_id": t.get("contactID"),
+                    "portfolio_ledger_id": t.get("primaryLedgerID"), "property_id": t.get("propertyID"),
+                    "unit_id": t.get("unitID"), "charge_account_id": t.get("chargeAccountID"),
+                    "amount": t.get("amount"), "amount_allocated": t.get("amountAllocated"),
+                    "date_posted": t.get("datePosted"), "reference": t.get("reference"),
+                    "description": t.get("description"), "voided": str(t.get("isVoided") or "0") not in ("0", "", "False"),
+                    "property": prop.get("address") or prop.get("name"),
+                    "url": credit_url(t.get("transactionID"))})
+    return out
+
+
+def get_credit(credit_id):
+    return request("GET", "/accounting/bills/credits/%d" % int(credit_id), {"includes": CREDIT_INCLUDES})
+
+
+def build_credit_body(a):
+    for req in ("payee_contact_id", "date_posted"):
+        if a.get(req) in (None, ""):
+            raise ValueError("%s is required" % req)
+    lines = a.get("credits") or []
+    if not lines:
+        raise ValueError("credits needs at least 1 line (ledger_id, charge_account_id, amount)")
+    out = []
+    for i, c in enumerate(lines, 1):
+        for req in ("ledger_id", "charge_account_id", "amount"):
+            if c.get(req) in (None, ""):
+                raise ValueError("credit line %d: %s is required" % (i, req))
+        amt = _money(c["amount"])
+        if float(amt) <= 0:
+            raise ValueError("credit line %d: amount must be positive (a credit is entered as a positive amount)" % i)
+        line = {"ledgerID": str(c["ledger_id"]), "chargeAccountID": str(c["charge_account_id"]), "amount": amt,
+                "description": (c.get("description") or None), "reference": (c.get("reference") or None)}
+        out.append(line)
+    return {"payeeContactID": str(a["payee_contact_id"]), "datePosted": _date(a["date_posted"], "date_posted"),
+            "description": a.get("description") or None, "credits": out, "attachments": []}
+
+
+def _same(existing, payee, line, date_posted):
+    # Not the ledger: Rentvine stores a credit on the portfolio's ledger (primaryLedgerID) even when it's posted to a
+    # unit or property ledger, so the ledger sent and the ledger read back differ (credit 8826: sent 261, reads 10).
+    return (not existing["voided"] and str(existing["payee_contact_id"]) == str(payee)
+            and str(existing["date_posted"] or "")[:10] == date_posted
+            and str(existing["charge_account_id"]) == str(line["chargeAccountID"])
+            and _money(existing["amount"] or 0) == line["amount"]
+            and (existing["reference"] or "") == (line["reference"] or ""))
+
+
+def create_credit(a):
+    """Add an owner credit (Money Out > Credits). Idempotent on a['idempotency_key'], and also refuses to add a
+    line that already exists in Rentvine (same payee, date, account, amount and reference, not voided)."""
+    key = str(a.get("idempotency_key") or "").strip()
+    if not key:
+        raise ValueError("idempotency_key is required (e.g. the Rentvine invoice id or receipt log id), so a "
+                         "retried call can never make a second credit")
+    body = build_credit_body(a)
+    with _lock:
+        prior = _load()["credits"].get(key)
+    if prior and prior.get("credit_ids"):
+        return {"credit_ids": prior["credit_ids"], "urls": [credit_url(i) for i in prior["credit_ids"]],
+                "duplicate_call": True, "note": "already created for this idempotency_key; nothing new was added"}
+    before = list_credits(100)
+    dupes = [e for line in body["credits"] for e in before if _same(e, body["payeeContactID"], line, body["datePosted"])]
+    if dupes:
+        return {"credit_ids": [e["credit_id"] for e in dupes], "urls": [e["url"] for e in dupes],
+                "duplicate_call": True, "existing": dupes,
+                "note": "a matching credit is already in Rentvine (same payee, date, account, amount and "
+                        "reference); nothing new was added"}
+    resp = request("POST", "/accounting/bills/credits", None, body)
+    if isinstance(resp, dict) and resp.get("success") is False:
+        raise RentvineError(400, str(resp)[:400])
+    seen = {e["credit_id"] for e in before}
+    after = list_credits(100)
+    new = [e for e in after if e["credit_id"] not in seen
+           and any(_same(e, body["payeeContactID"], line, body["datePosted"]) for line in body["credits"])]
+    ids = [e["credit_id"] for e in new]
+    with _lock:
+        d = _load()
+        _prune(d)
+        d["credits"][key] = {"credit_ids": ids, "at": time.time(), "payee": body["payeeContactID"],
+                             "amounts": [c["amount"] for c in body["credits"]]}
+        _save(d)
+    out = {"credit_ids": ids, "urls": [credit_url(i) for i in ids], "duplicate_call": False, "credits": new}
+    if len(ids) != len(body["credits"]):
+        out["warning"] = ("Rentvine answered success but %d of %d credit lines could be matched in the credit list; "
+                          "check Money Out > Credits before retrying (a retry with the same key won't add more)."
+                          % (len(ids), len(body["credits"])))
+    return out
 
 
 # ---------------- files ----------------

@@ -61,6 +61,34 @@ TOOLS = [
                              "properties": {"lease_id": ID, "charge_account_id": ID, "amount": MONEY,
                                             "description": {"type": "string"}}}},
                          "approve": {"type": "boolean"}}}},
+    {"name": "rentvine_create_credit",
+     "description": "Add a credit in Rentvine (Accounting > Money Out > Credits, 'credit an owner'): money going "
+                    "back to an owner's property, e.g. a return on something the owner was billed for. Payee = who "
+                    "gives the credit (Doss & Spaulding Properties LLC, contact 1, for a return D&S was refunded). "
+                    "Each line: ledger_id (the property or unit ledger, same as on the original bill), "
+                    "charge_account_id (the same account as the original bill line), a POSITIVE amount, "
+                    "description and reference (the return/receipt number). The credit pays down the next bill "
+                    "from the same vendor to that portfolio. Idempotent on idempotency_key, and it also refuses a "
+                    "line that already exists (same payee, date, account, amount and reference). Returns the "
+                    "credit ids and links. Never pays or voids anything.",
+     "inputSchema": {"type": "object", "required": ["idempotency_key", "payee_contact_id", "date_posted", "credits"],
+                     "properties": {
+                         "idempotency_key": {"type": "string"},
+                         "payee_contact_id": ID,
+                         "date_posted": DATE,
+                         "description": {"type": "string"},
+                         "credits": {"type": "array", "minItems": 1, "items": {
+                             "type": "object", "required": ["ledger_id", "charge_account_id", "amount"],
+                             "properties": {"ledger_id": ID, "charge_account_id": ID, "amount": MONEY,
+                                            "description": {"type": "string"},
+                                            "reference": {"type": "string"}}}}}}},
+    {"name": "rentvine_list_credits",
+     "description": "Recent Rentvine credits (Money Out > Credits), newest first: id, payee, portfolio ledger, property, unit, account, "
+                    "amount, amount applied, date, reference, voided. Use it to check for a credit before adding one.",
+     "inputSchema": {"type": "object", "properties": {"page_size": {"type": "integer"}, "page": {"type": "integer"}}}},
+    {"name": "rentvine_get_credit",
+     "description": "One credit with its contact, allocations (bills it paid down), property, unit and ledger.",
+     "inputSchema": {"type": "object", "required": ["credit_id"], "properties": {"credit_id": ID}}},
     {"name": "rentvine_approve_bill",
      "description": "Approve an existing unapproved Rentvine bill (does not pay it).",
      "inputSchema": {"type": "object", "required": ["bill_id"], "properties": {"bill_id": ID}}},
@@ -162,6 +190,12 @@ def call(name, args):
     a = args or {}
     if name == "rentvine_create_bill":
         return client.create_bill(a)
+    if name == "rentvine_create_credit":
+        return client.create_credit(a)
+    if name == "rentvine_list_credits":
+        return client.list_credits(a.get("page_size") or 50, a.get("page") or 1)
+    if name == "rentvine_get_credit":
+        return {"url": client.credit_url(a["credit_id"]), "credit": client.get_credit(a["credit_id"])}
     if name == "rentvine_approve_bill":
         return {"bill_id": int(a["bill_id"]), "approved": True, "bill": client.approve_bill(a["bill_id"])}
     if name == "rentvine_get_bill":
@@ -247,10 +281,10 @@ def handle(msg):
         if method == "initialize":
             ver = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL
             result = {"protocolVersion": ver, "capabilities": {"tools": {"listChanged": False}},
-                      "serverInfo": {"name": "ds-rentvine", "title": "D&S Rentvine", "version": "1.2.0"},
+                      "serverInfo": {"name": "ds-rentvine", "title": "D&S Rentvine", "version": "1.3.0"},
                       "instructions": "Doss & Spaulding's Rentvine writes through the company API key: create and "
-                                      "approve bills (never pays them) and attach files of any size to bills, "
-                                      "leases, properties, units, work orders and applications; read BoomScreen "
+                                      "approve bills (never pays them), add owner credits, and attach files of any size to "
+                                      "bills, leases, properties, units, work orders and applications; read BoomScreen "
                                       "applications and reports (read-only, sensitive ids masked); run the D&S "
                                       "Screening Calculator and make a pre-decision Screening Record. Use it alongside the Rentvine "
                                       "connector, which finds the ids and shares files to portals. Always pass "
