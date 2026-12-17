@@ -1,20 +1,10 @@
-{% extends "base.html" %}
-{% block title %}Inspections — Doss &amp; Spaulding{% endblock %}
-{% block nav %}<a href="/">All tools</a>{% endblock %}
+{% extends "_insp_shell.html" %}
+{% block title %}Automation{% endblock %}
 {% block style %}
-  main{max-width:1040px}
-  h1{font-size:22px;margin:4px 0 2px}
-  .sub{color:var(--gray);font-size:13px;margin:0 0 16px}
-  .card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
-  .card h2{font-size:15px;margin:0 0 10px}
   .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
   .pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:13px;background:#fbfaf7}
   .dot{width:9px;height:9px;border-radius:50%;background:#bbb}
   .dot.ok{background:#2e7d32}.dot.bad{background:#c62828}.dot.warn{background:#d98b1c}
-  button,.btn{background:var(--accent);color:#fff;border:0;border-radius:7px;padding:8px 13px;font-weight:600;font-size:13px;cursor:pointer}
-  button.sec{background:#fff;color:var(--accent-dark);border:1px solid var(--accent)}
-  button:disabled{opacity:.45;cursor:default}
-  select,input[type=text]{border:1px solid var(--line);border-radius:7px;padding:7px 9px;font-size:13px}
   label.sw{display:flex;align-items:center;gap:8px;font-size:13px;margin-right:14px}
   table{width:100%;border-collapse:collapse;font-size:13px}
   th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -33,7 +23,7 @@
   .act.same{color:var(--gray);font-weight:500}.act.replace{color:#b85c00}
 {% endblock %}
 {% block content %}
-<h1>Inspections</h1>
+<h1>Automation</h1>
 <p class="sub">RentCheck reports: flag alerts to #maintenance, owner and tenant sharing in Rentvine, and everything the automation did.</p>
 
 <div class="card">
@@ -123,7 +113,7 @@
   <tbody id="events"></tbody></table>
 </div>
 
-<p class="help"><a href="/inspections/schedule">Inspection Schedule →</a></p>
+<p class="help"><a href="/inspections/schedule">Schedule →</a></p>
 <script>
 const $ = s => document.querySelector(s);
 let polling = null, lastJobKey = null;
@@ -330,5 +320,4 @@ $("#stSend").onclick = async () => {
 window.acRefresh = () => { load(); loadMovein(); loadNewprop(); loadStuck(); };
 load(); loadMovein(); loadNewprop(); loadStuck();
 </script>
-{% include "_chat.html" %}
 {% endblock %}

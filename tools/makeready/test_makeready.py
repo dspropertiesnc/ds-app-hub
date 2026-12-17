@@ -1,6 +1,8 @@
 """python -m tools.makeready.test_makeready"""
 import io, json, os, tempfile
 os.environ["MAKEREADY_DIR"] = tempfile.mkdtemp()
+import tools.makeready as _mr   # `python -m` imports the package before this line runs, so point it at the fresh folder
+_mr.STORE = os.environ["MAKEREADY_DIR"]
 from PIL import Image
 from app import app
 from tools.makeready import checklist as CL, sow

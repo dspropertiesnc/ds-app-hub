@@ -1,0 +1,231 @@
+<!-- Schedule visits: send time options to one or more homes (tenants pick), or book a set time for one home. -->
+<div class="sv-bg hide" id="svBg">
+  <div class="sv" role="dialog" aria-modal="true" aria-labelledby="svTitle">
+    <header>
+      <h2 id="svTitle">Schedule visits <button class="x" type="button" id="svX" aria-label="Close">&times;</button></h2>
+      <div class="seg" style="margin-top:12px" id="svMode">
+        <button type="button" data-m="options" class="on">Send time options</button>
+        <button type="button" data-m="book">Book a set time</button>
+      </div>
+    </header>
+    <div class="body">
+      <div class="sec-h">Homes</div>
+      <div class="homes" id="svHomes"></div>
+      <input type="search" id="svFind" list="svHomeList" placeholder="Add a home: start typing an address" style="width:100%;margin-top:8px">
+      <datalist id="svHomeList"></datalist>
+      <div class="muted" id="svHomeHint" style="font-size:12.5px;margin-top:6px"></div>
+
+      <div id="svOptions">
+        <div class="sec-h">Time windows <span style="text-transform:none;letter-spacing:0;font-weight:600">(tenants pick 1)</span></div>
+        <div class="win head muted" style="font-size:11.5px;font-weight:700;margin-bottom:2px"><span>Day</span><span>From</span><span>To</span><span></span></div>
+        <div id="svWins"></div>
+        <div class="presets">
+          <button type="button" data-p="09:00-12:00">+ Morning 9-12</button>
+          <button type="button" data-p="12:00-15:00">+ Midday 12-3</button>
+          <button type="button" data-p="15:00-18:00">+ Afternoon 3-6</button>
+          <button type="button" data-p="next">+ Next day, same times</button>
+        </div>
+        <div class="grid2" style="margin-top:14px">
+          <label class="f">Inspector<select id="svStaff"></select></label>
+          <label class="f">Homes per window<select id="svCap"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+        </div>
+        <label class="f" style="margin-top:10px">Visit type<select id="svKind"></select></label>
+        <div class="sec-h">What the tenants get</div>
+        <div class="preview" id="svPreview">Pick a home to see the text.</div>
+        <div class="muted" style="font-size:12.5px;margin-top:6px">They tap the link, pick a window, and it books itself: calendar invite for the inspector, confirmation text for them. No pick in a day: 1 reminder. No pick in 2 days: it shows on Today.</div>
+      </div>
+
+      <div id="svBook" hidden>
+        <div class="facts" id="svFacts" style="margin-top:12px">Pick 1 home.</div>
+        <div class="grid2" style="margin-top:12px">
+          <label class="f">Day<input type="date" id="bkDate"></label>
+          <label class="f">Start<input type="time" id="bkTime" step="900" value="10:00"></label>
+          <label class="f" id="bkLenW">Minutes<input type="number" id="bkLen" min="15" step="15" value="30"></label>
+          <label class="f" id="bkEndW" hidden>Window ends<input type="time" id="bkEnd" step="900"></label>
+          <label class="f">Inspector<select id="bkStaff"></select></label>
+          <label class="f">Visit type<select id="bkKind"></select></label>
+        </div>
+        <label class="chk"><input type="checkbox" id="bkKey"> <span>Key entry: we'll use a key if they're not home <span class="muted" id="bkKeyWhy"></span></span></label>
+        <input type="text" id="bkNotes" placeholder="Notes for the inspector (optional)" style="width:100%;margin-top:10px">
+      </div>
+
+      <label class="chk"><input type="checkbox" id="svNotify" checked> <span>Text the tenants now</span></label>
+      <div class="msg" id="svMsg"></div>
+      <div id="svResult"></div>
+    </div>
+    <div class="foot">
+      <button class="btn sec" type="button" id="svCancel" style="flex:0 0 auto">Cancel</button>
+      <button class="btn" type="button" id="svGo">Send</button>
+    </div>
+  </div>
+</div>
+<script>
+window.SV = (() => {
+  const g = id => document.getElementById(id);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const iso = d => d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
+  let HOMES = [], META = null, picked = [], mode = "options", wins = [], facts = null, done = false, busy = false;
+  const statusPill = h => ({overdue: '<span class="pill red">Overdue</span>', soon: '<span class="pill amber">Due soon</span>'})[h.status] || "";
+
+  async function api(path, body){
+    const r = await fetch("/inspections/api/" + path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const d = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(d.error || ("Error " + r.status));
+    return d;
+  }
+  function bizDay(from, n){ const d = new Date(from); d.setHours(12,0,0,0); let k = 0; while(k < n){ d.setDate(d.getDate()+1); if(d.getDay() !== 0 && d.getDay() !== 6) k++; } return d; }
+  function defaultWins(){ const a = bizDay(new Date(), 1), b = bizDay(new Date(), 2);
+    return [{date: iso(a), start: "09:00", end: "12:00"}, {date: iso(a), start: "13:00", end: "16:00"}, {date: iso(b), start: "09:00", end: "12:00"}]; }
+
+  async function ensure(){
+    if(!META){
+      const [h, m] = await Promise.all([api("homes"), api("appointments?from=" + iso(new Date()) + "&to=" + iso(new Date()))]);
+      HOMES = h.homes || []; META = m;
+      g("svHomeList").innerHTML = HOMES.map(x => `<option value="${esc(x.address)}">${esc(({overdue: "Overdue", soon: "Due soon", ok: "OK", done: "Done"})[x.status] || "")}${x.due ? " · due " + esc(x.due) : ""}</option>`).join("");
+      const st = META.staff.map(s => `<option value="${esc(s.id)}">${esc(s.name)}${s.role ? " (" + esc(s.role) + ")" : ""}</option>`).join("");
+      g("svStaff").innerHTML = st; g("bkStaff").innerHTML = st;
+      const insp = META.staff.find(s => /inspector/i.test(s.role || "")); if(insp){ g("svStaff").value = insp.id; g("bkStaff").value = insp.id; }
+      const kinds = META.kinds.map(k => `<option>${esc(k)}</option>`).join("");
+      g("svKind").innerHTML = kinds; g("bkKind").innerHTML = kinds;
+    }
+  }
+
+  function renderHomes(){
+    g("svHomes").innerHTML = picked.map(h => `<span class="home">${esc(h.address)} ${statusPill(h)}<button type="button" data-rm="${esc(h.lease_id)}" aria-label="Remove">&times;</button></span>`).join("")
+      || '<span class="muted" style="font-size:13.5px">No homes yet.</span>';
+    g("svHomes").querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { picked = picked.filter(x => String(x.lease_id) !== b.dataset.rm); renderHomes(); preview(); loadFacts(); });
+    const n = picked.length;
+    g("svHomeHint").textContent = mode === "book" && n > 1 ? "Booking a set time works for 1 home at a time; the first one is used. Use time options for several." :
+      (mode === "options" && n > 1 ? `All ${n} homes get the same windows; each window holds ${g("svCap").value} home${g("svCap").value === "1" ? "" : "s"}.` : "");
+    goLabel();
+  }
+  function goLabel(){
+    if(done){ g("svGo").textContent = "Done"; return; }
+    const n = picked.length;
+    g("svGo").textContent = mode === "options" ? (n > 1 ? `Send to ${n} homes` : "Send time options") : "Book it";
+  }
+
+  function renderWins(){
+    g("svWins").innerHTML = wins.map((w, i) => `<div class="win"><input type="date" data-i="${i}" data-k="date" value="${w.date}"><input type="time" step="900" data-i="${i}" data-k="start" value="${w.start}"><input type="time" step="900" data-i="${i}" data-k="end" value="${w.end}"><button type="button" class="rm" data-del="${i}" aria-label="Remove window">&times;</button></div>`).join("")
+      || '<div class="muted" style="font-size:13px">Add at least 1 window.</div>';
+    g("svWins").querySelectorAll("input").forEach(inp => inp.onchange = () => { wins[+inp.dataset.i][inp.dataset.k] = inp.value; previewSoon(); });
+    g("svWins").querySelectorAll("[data-del]").forEach(b => b.onclick = () => { wins.splice(+b.dataset.del, 1); renderWins(); previewSoon(); });
+  }
+  document.querySelectorAll("#svBg .presets button").forEach(b => b.onclick = () => {
+    if(wins.length >= 6){ g("svMsg").innerHTML = '<span class="err">6 windows at most.</span>'; return; }
+    const last = wins[wins.length - 1];
+    if(b.dataset.p === "next"){
+      const day = last ? new Date(last.date + "T12:00") : new Date(); const nd = bizDay(day, 1);
+      const same = wins.filter(w => last && w.date === last.date);
+      (same.length ? same : [{start: "09:00", end: "12:00"}]).forEach(w => { if(wins.length < 6) wins.push({date: iso(nd), start: w.start, end: w.end}); });
+    }else{
+      const [s, e] = b.dataset.p.split("-");
+      wins.push({date: last ? last.date : iso(bizDay(new Date(), 1)), start: s, end: e});
+    }
+    renderWins(); previewSoon();
+  });
+
+  let pt = null;
+  function previewSoon(){ clearTimeout(pt); pt = setTimeout(preview, 250); }
+  async function preview(){
+    if(mode !== "options") return;
+    if(!picked.length){ g("svPreview").textContent = "Pick a home to see the text."; return; }
+    try{ const r = await api("offers/preview", {lease_id: picked[0].lease_id, windows: wins}); g("svPreview").textContent = r.text; }
+    catch(e){ g("svPreview").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  }
+
+  async function loadFacts(){
+    if(mode !== "book") return;
+    const h = picked[0];
+    if(!h){ g("svFacts").textContent = "Pick 1 home."; facts = null; return; }
+    g("svFacts").textContent = "Loading…";
+    try{ facts = await api("appointments/lease/" + encodeURIComponent(h.lease_id)); }catch(e){ g("svFacts").innerHTML = `<span class="err">${esc(e.message)}</span>`; return; }
+    const t = facts.tenants.map(t => `${esc(t.name)}${t.phone ? " · " + esc(t.phone) : ' · <span class="err">no phone</span>'}`).join("<br>") || '<span class="err">No tenants on the lease</span>';
+    const pets = facts.pets.length ? `<span class="pill amber">Pets: ${esc(facts.pets.map(p => p.type + (p.name ? " (" + p.name + ")" : "")).join(", "))}</span>` : '<span class="pill green">No pets</span>';
+    const open = facts.open.length ? `<div class="err" style="margin-top:4px">Already booked: ${facts.open.map(a => new Date(a.start).toLocaleString([], {weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit"})).join(", ")}</div>` : "";
+    g("svFacts").innerHTML = `<b>${esc(h.address)}</b> ${pets}<div style="margin-top:4px">${t}</div>${open}`;
+    const blocked = facts.key_entry_blockers.length;
+    g("bkKey").checked = false; g("bkKey").disabled = !!blocked;
+    g("bkKeyWhy").textContent = blocked ? "(not allowed: " + facts.key_entry_blockers.join("; ") + ")" : `(needs ${META.key_notice_hours} hours' notice; no pets only)`;
+    keyToggle();
+  }
+  function keyToggle(){
+    const k = g("bkKey").checked;
+    g("bkEndW").hidden = !k; g("bkLenW").hidden = k;
+    if(k && !g("bkEnd").value && g("bkTime").value){ const [h, m] = g("bkTime").value.split(":").map(Number); g("bkEnd").value = String(Math.min(h+3, 20)).padStart(2,"0") + ":" + String(m).padStart(2,"0"); }
+  }
+  g("bkKey").onchange = keyToggle;
+  g("bkKind").onchange = () => { g("bkLen").value = META.default_minutes[g("bkKind").value] || 30; };
+  g("svCap").onchange = renderHomes;
+
+  function setMode(m){
+    mode = m;
+    document.querySelectorAll("#svMode button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
+    g("svOptions").hidden = m !== "options"; g("svBook").hidden = m !== "book";
+    g("svTitle").firstChild.textContent = m === "options" ? "Schedule visits " : "Book a set time ";
+    renderHomes(); preview(); loadFacts();
+  }
+  document.querySelectorAll("#svMode button").forEach(b => b.onclick = () => { if(!done) setMode(b.dataset.m); });
+
+  g("svFind").addEventListener("input", () => {
+    const h = HOMES.find(x => x.address === g("svFind").value);
+    if(!h) return;
+    if(!picked.some(x => x.lease_id === h.lease_id)) picked.push(h);
+    g("svFind").value = ""; renderHomes(); preview(); loadFacts();
+  });
+
+  async function go(){
+    if(done){ close(); if(window.SV_after) window.SV_after(); return; }
+    if(busy) return;
+    if(!picked.length){ g("svMsg").innerHTML = '<span class="err">Add at least 1 home.</span>'; return; }
+    busy = true; g("svGo").disabled = true; g("svMsg").textContent = mode === "options" ? "Sending…" : "Booking…";
+    try{
+      if(mode === "options"){
+        const r = await api("offers/send", {lease_ids: picked.map(h => h.lease_id), windows: wins, staff_id: g("svStaff").value,
+                                             kind: g("svKind").value, cap: +g("svCap").value, notify: g("svNotify").checked});
+        g("svMsg").innerHTML = `<span class="okc"><b>Sent to ${r.sent.length} home${r.sent.length === 1 ? "" : "s"}.</b></span>`;
+        g("svResult").innerHTML = `<div class="res">${r.sent.map(x => `<p><b>${esc(x.address)}</b> · ${esc(x.text)} · <a href="#" data-copy="${esc(x.link)}">copy their link</a></p>`).join("")}
+          ${r.skipped.map(x => `<p class="err"><b>${esc(x.address || x.lease_id)}</b> skipped: ${esc(x.why)}</p>`).join("")}</div>`;
+        g("svResult").querySelectorAll("[data-copy]").forEach(a => a.onclick = ev => { ev.preventDefault(); navigator.clipboard.writeText(a.dataset.copy); a.textContent = "copied"; });
+      }else{
+        await book(false); return;
+      }
+      done = true; goLabel(); g("svCancel").hidden = true;
+    }catch(e){ g("svMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    busy = false; g("svGo").disabled = false;
+  }
+  async function book(force){
+    const h = picked[0];
+    const body = {lease_id: h.lease_id, kind: g("bkKind").value, date: g("bkDate").value, time: g("bkTime").value, staff_id: g("bkStaff").value,
+                  key_entry: g("bkKey").checked, notes: g("bkNotes").value, notify: g("svNotify").checked, force: !!force};
+    if(body.key_entry) body.end_time = g("bkEnd").value; else body.minutes = +g("bkLen").value;
+    try{
+      const r = await api("appointments/book", body);
+      g("svMsg").innerHTML = `<span class="okc"><b>Booked ${esc(r.address)}.</b> ${esc(r.result.calendar)}. ${esc(r.result.text)}.</span>`;
+      done = true; goLabel(); g("svCancel").hidden = true;
+    }catch(e){
+      if(/Book anyway/.test(e.message)){ g("svMsg").innerHTML = `<span class="err">${esc(e.message)}</span> <button class="btn sec sm" type="button" id="svForce">Book anyway</button>`; g("svForce").onclick = () => book(true); }
+      else g("svMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`;
+    }
+    busy = false; g("svGo").disabled = false;
+  }
+
+  function close(){ g("svBg").classList.add("hide"); document.body.style.overflow = ""; }
+  async function open(opts){
+    opts = opts || {};
+    g("svBg").classList.remove("hide"); document.body.style.overflow = "hidden";
+    done = false; busy = false; g("svCancel").hidden = false; g("svMsg").textContent = ""; g("svResult").innerHTML = ""; g("svGo").disabled = false;
+    g("svNotify").checked = true; g("bkNotes").value = "";
+    wins = defaultWins(); renderWins();
+    const t = bizDay(new Date(), 1); g("bkDate").value = iso(t);
+    try{ await ensure(); }catch(e){ g("svMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    picked = (opts.leases || []).map(l => typeof l === "object" ? l : (HOMES.find(h => String(h.lease_id) === String(l)) || null)).filter(Boolean);
+    setMode(opts.mode || "options");
+    if(!picked.length) setTimeout(() => g("svFind").focus(), 50);
+  }
+  g("svX").onclick = close; g("svCancel").onclick = close; g("svGo").onclick = go;
+  g("svBg").addEventListener("click", ev => { if(ev.target === g("svBg")) close(); });
+  document.addEventListener("keydown", ev => { if(ev.key === "Escape" && !g("svBg").classList.contains("hide")) close(); });
+  return {open, close};
+})();
+</script>

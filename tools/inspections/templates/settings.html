@@ -1,0 +1,56 @@
+{% extends "_insp_shell.html" %}
+{% block title %}Settings{% endblock %}
+{% block style %}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:16px}
+  .tile{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;text-decoration:none;color:inherit;box-shadow:var(--shadow);display:block}
+  .tile:hover{border-color:#d9c9ad}
+  .tile b{font-size:15px;display:block}
+  .tile span{color:var(--muted);font-size:13px;line-height:1.45;display:block;margin-top:4px}
+  .people{display:grid;gap:10px}
+  .person{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;grid-template-columns:repeat(3,1fr);gap:10px;background:var(--bg)}
+  .person label.f input,.person label.f select{width:100%}
+  .person .rm{grid-column:1/-1;display:flex;justify-content:flex-end}
+  @media (max-width:820px){ .person{grid-template-columns:1fr 1fr} }
+  @media (max-width:520px){ .person{grid-template-columns:1fr} }
+{% endblock %}
+{% block content %}
+<div class="pagehead"><div><h1>Settings</h1><p class="sub" style="margin:0">Who does inspections, what the tenants are texted, and the unit data the automation needs.</p></div></div>
+
+<div class="tiles">
+  <a class="tile" href="/inspections/templates"><b>Message templates</b><span>The texts and emails tenants get: time options, bookings, reminders, moves and cancellations.</span></a>
+  <a class="tile" href="/inspections/unit-data"><b>Missing unit data</b><span>Fill blank HVAC filter sizes, water shutoff locations and appliance details in Rentvine from past RentCheck reports.</span></a>
+  <a class="tile" href="/inspections/automation"><b>Automation</b><span>RentCheck connections, Slack alerts, report sharing, move-in inspections and the activity log.</span></a>
+</div>
+
+<div class="card">
+  <h2>Inspectors and coordinators</h2>
+  <p class="muted" style="margin:-4px 0 12px;font-size:13px">The email gets the Google Calendar invites and the daily "finish your inspections" reminder; the phone gets reminder texts. Add a RentCheck login only when someone signs in to RentCheck with a different email.</p>
+  <div class="people" id="people"><p class="empty">Loading…</p></div>
+  <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap"><button class="btn sec" id="addStaff">Add a person</button><button class="btn" id="saveStaff">Save</button><span id="staffMsg" class="muted" style="font-size:13px"></span></div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+async function api(path, body){
+  const r = await fetch("/inspections/api/" + path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const d = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error || ("Error " + r.status));
+  return d;
+}
+let STAFF = [];
+const FIELDS = [["name","Name"],["role","Role"],["email","Email (calendar invites)"],["phone","Phone (texts)"],["rentcheck_email","RentCheck login, if different"]];
+function draw(){
+  $("#people").innerHTML = STAFF.map((s, i) => `<div class="person">${FIELDS.map(([k, l]) => `<label class="f">${l}<input type="${k === "email" || k === "rentcheck_email" ? "email" : "text"}" data-i="${i}" data-k="${k}" value="${esc(s[k])}"></label>`).join("")}
+    <div class="rm"><button class="btn danger sm" data-del="${i}">Remove</button></div></div>`).join("") || '<p class="empty">No one yet.</p>';
+  document.querySelectorAll("#people input").forEach(inp => inp.oninput = () => { STAFF[+inp.dataset.i][inp.dataset.k] = inp.value; });
+  document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { STAFF.splice(+b.dataset.del, 1); draw(); });
+}
+$("#addStaff").onclick = () => { STAFF.push({id: "", name: "", role: "Inspector", email: "", phone: "", rentcheck_email: ""}); draw(); };
+$("#saveStaff").onclick = async () => {
+  try{ const r = await api("staff", {staff: STAFF}); STAFF = r.staff.map(s => Object.assign({}, s)); draw(); $("#staffMsg").innerHTML = '<span class="ok">Saved.</span>'; }
+  catch(e){ $("#staffMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+(async () => { try{ const d = await api("appointments?from=2000-01-01&to=2000-01-02"); STAFF = d.staff.map(s => Object.assign({}, s)); draw(); }catch(e){ $("#people").innerHTML = `<p class="err">${esc(e.message)}</p>`; } })();
+</script>
+{% endblock %}

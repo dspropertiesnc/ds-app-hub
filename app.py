@@ -55,7 +55,7 @@ app.register_blueprint(rvapi_bp)
 
 # ---- Tool registry, grouped by workflow. Add a card here for each new tool. ----
 TOOL_GROUPS = [
-    {"group": "Maintenance & Turns", "items": [SCHEDULE_META, APPOINTMENTS_META, INSPECTIONS_META, MAKEREADY_META, PUNCHLIST_META]},
+    {"group": "Maintenance & Turns", "items": [INSPECTIONS_META, MAKEREADY_META, PUNCHLIST_META]},
     {"group": "Marketing", "items": [LISTING_INPUT_META, LISTINGS_META]},
     {"group": "Leasing & Contracts", "items": [SCREENING_CALC_META, RENTCOMPS_META, RENEWALS_META, CONTRACTS_META, EVICTION_META]},
     {"group": "Accounting", "items": [INVOICES_META]},
@@ -83,7 +83,7 @@ def gate():
         return
     if p.startswith("/rentvine/mcp") or p.startswith("/rentvine/upload/") or p.startswith("/rentvine/download/"):
         return                             # D&S Rentvine connector + its one-time upload links (tools/rvapi)
-    if p.startswith("/inspections/visit/"):   # tenants' appointment link: the unguessable token is the key
+    if p.startswith("/inspections/visit/") or p.startswith("/inspections/pick/"):   # tenants' appointment link: the unguessable token is the key
         return
     if request.method == "POST" or "/generate" in p or "/download" in p:
         return jsonify({"error": "Session expired. Please sign in again."}), 401

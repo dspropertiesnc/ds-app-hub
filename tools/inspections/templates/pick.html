@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Pick your inspection time · Doss &amp; Spaulding Properties</title>
+{% include "_icons.html" %}
+<style>
+  :root{--gold:#a78147;--gold-dark:#7d5f33;--ink:#17140f;--line:#e8e1d5;--muted:#6b6459;--bg:#f6f3ee;--ok:#2f7d4f}
+  *{box-sizing:border-box}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;margin:0;background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
+  header{background:var(--ink);padding:14px 18px;display:flex;align-items:center;justify-content:center}
+  header img{height:34px;background:#fff;border-radius:7px;padding:3px 7px}
+  main{max-width:520px;margin:0 auto;padding:22px 16px 44px}
+  h1{font-size:22px;margin:0 0 4px;letter-spacing:-.01em}
+  .addr{color:var(--muted);font-size:15px}
+  .lead{font-size:15px;line-height:1.5;margin:14px 0 4px}
+  .day{font-size:12.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:18px 0 8px}
+  .win{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:16px;margin-bottom:10px;font:inherit;color:inherit;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+  .win:hover{border-color:var(--gold)}
+  .win.sel{border-color:var(--gold);box-shadow:0 0 0 3px rgba(167,129,71,.18)}
+  .win .t{font-size:18px;font-weight:700;flex:1}
+  .win .r{width:22px;height:22px;border-radius:50%;border:2px solid #cfc6b7;flex:none}
+  .win.sel .r{border:7px solid var(--gold)}
+  .win[disabled]{opacity:.45;cursor:default;background:#faf8f4}
+  .win[disabled] .r{display:none}
+  .tag{font-size:12px;font-weight:700;color:var(--muted)}
+  .btn{display:block;width:100%;font-size:17px;font-weight:700;border-radius:12px;padding:15px;border:0;background:var(--gold);color:#fff;cursor:pointer;margin-top:8px}
+  .btn[disabled]{background:#cdbf9f;cursor:default}
+  .link{display:block;width:100%;background:none;border:0;color:var(--gold-dark);font-size:15px;font-weight:600;padding:14px;cursor:pointer;text-decoration:underline}
+  textarea{width:100%;min-height:96px;font-size:16px;border:1.5px solid var(--line);border-radius:12px;padding:12px;font-family:inherit}
+  .card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px}
+  .done{text-align:center}
+  .done .check{width:56px;height:56px;border-radius:50%;background:#e8f3ec;color:var(--ok);font-size:30px;line-height:56px;margin:0 auto 10px}
+  .done .when{font-size:21px;font-weight:700;margin:8px 0 2px}
+  .note{background:#fff7e6;border:1px solid #f0d9a8;border-radius:10px;padding:11px 13px;margin-top:14px;font-size:14px;line-height:1.45}
+  .err{color:#b3261e;font-size:14.5px;margin-top:10px;font-weight:600}
+  footer{font-size:13px;color:var(--muted);margin-top:22px;text-align:center;line-height:1.5}
+  .hide{display:none}
+</style>
+</head>
+<body>
+<header><img src="/static/logo.png" alt="Doss &amp; Spaulding Properties"></header>
+<main>
+{% if not offer %}
+  <div class="card"><h1>We couldn't find these times</h1><p class="addr">The link may be old. Please call or text us at 336-810-1822.</p></div>
+{% elif offer.status == "booked" and appt %}
+  <div class="card done">
+    <div class="check">&#10003;</div>
+    <h1>You're booked</h1>
+    <div class="addr">{{ offer.address }}</div>
+    <div class="when">{{ booked_day }}</div>
+    <div style="font-size:17px">between {{ booked_from }} and {{ booked_to }}</div>
+    <p class="lead">We texted you a confirmation. Need to change it? <a href="{{ visit_link }}">Use this page</a> or call or text 336-810-1822.</p>
+  </div>
+{% elif offer.status in ("cancelled", "replaced", "expired") %}
+  <div class="card"><h1>These times are no longer available</h1><p class="addr">{{ offer.address }}</p>
+    <p class="lead">{% if offer.status == "replaced" %}We sent you newer times. Please use the link in our latest text.{% else %}Please call or text us at 336-810-1822 and we'll find a time.{% endif %}</p></div>
+{% elif offer.status == "none_work" and not open_windows %}
+  <div class="card"><h1>Thanks, we got your note</h1><p class="addr">{{ offer.address }}</p>
+    <p class="lead">We'll reach out with other times shortly.</p></div>
+{% else %}
+  <div id="pickView">
+    <h1>Pick your inspection time</h1>
+    <div class="addr">{{ offer.address }}</div>
+    <p class="lead">It's time for your routine maintenance walkthrough. Tap the window that works best; our inspector will arrive during that window and it usually takes about 30 minutes.</p>
+    {% if offer.status == "none_work" %}<div class="note">We got your note that these times don't work. If one does now, you can still pick it.</div>{% endif %}
+    <div id="list">
+    {% set ns = namespace(day="") %}
+    {% for w in windows %}
+      {% if w.day != ns.day %}<div class="day">{{ w.day }}</div>{% set ns.day = w.day %}{% endif %}
+      <button type="button" class="win" data-id="{{ w.id }}" {% if w.state != "open" %}disabled{% endif %}>
+        <span class="r"></span><span class="t">{{ w.times }}</span>
+        {% if w.state == "full" %}<span class="tag">Full</span>{% elif w.state == "past" %}<span class="tag">Passed</span>{% endif %}
+      </button>
+    {% endfor %}
+    </div>
+    {% if pets %}<div class="note">Please plan to have your pets secured during the visit.</div>{% endif %}
+    <button class="btn" id="go" disabled>Choose a time</button>
+    <div class="err" id="err"></div>
+    <button class="link" id="noneBtn" type="button">None of these work for me</button>
+  </div>
+  <div id="noneView" class="hide">
+    <h1>Which times work for you?</h1>
+    <div class="addr">{{ offer.address }}</div>
+    <p class="lead">Tell us a few days and times that work over the next week and we'll set it up.</p>
+    <textarea id="msg" placeholder="e.g. Any weekday after 3 PM, or Saturday morning"></textarea>
+    <button class="btn" id="sendNone">Send</button>
+    <div class="err" id="err2"></div>
+    <button class="link" id="back" type="button">Back to the times</button>
+  </div>
+  <div id="doneView" class="hide card done">
+    <div class="check">&#10003;</div>
+    <h1 id="doneTitle">You're booked</h1>
+    <div class="addr">{{ offer.address }}</div>
+    <div class="when" id="doneWhen"></div>
+    <p class="lead" id="doneText">We texted you a confirmation.</p>
+  </div>
+{% endif %}
+  <footer>Doss &amp; Spaulding Properties<br>Questions? Call or text 336-810-1822</footer>
+</main>
+{% if offer and offer.status in ("open", "no_response", "none_work") and open_windows %}
+<script>
+const $ = s => document.querySelector(s);
+let pick = "";
+document.querySelectorAll(".win:not([disabled])").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".win").forEach(x => x.classList.remove("sel"));
+  b.classList.add("sel"); pick = b.dataset.id;
+  $("#go").disabled = false; $("#go").textContent = "Book " + b.closest("#list").querySelector('[data-id="' + pick + '"] .t').textContent;
+  $("#err").textContent = "";
+});
+async function post(body){
+  const r = await fetch(location.pathname, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({error: "Something went wrong. Please call or text 336-810-1822."}));
+  if (!r.ok) throw new Error(j.error || "Something went wrong.");
+  return j;
+}
+$("#go").onclick = async () => {
+  if (!pick) return;
+  $("#go").disabled = true; $("#go").textContent = "Booking…";
+  try {
+    const j = await post({window: pick});
+    $("#pickView").classList.add("hide"); $("#doneView").classList.remove("hide");
+    $("#doneWhen").innerHTML = j.day + '<div style="font-size:17px;font-weight:400">between ' + j.from + " and " + j.to + "</div>";
+  } catch (e) {
+    $("#err").textContent = e.message; setTimeout(() => location.reload(), 2500);
+  }
+};
+$("#noneBtn").onclick = () => { $("#pickView").classList.add("hide"); $("#noneView").classList.remove("hide"); $("#msg").focus(); };
+$("#back").onclick = () => { $("#noneView").classList.add("hide"); $("#pickView").classList.remove("hide"); };
+$("#sendNone").onclick = async () => {
+  $("#sendNone").disabled = true;
+  try {
+    await post({none: true, message: $("#msg").value});
+    $("#noneView").classList.add("hide"); $("#doneView").classList.remove("hide");
+    $("#doneTitle").textContent = "Thanks, we got your note"; $("#doneWhen").textContent = "";
+    $("#doneText").textContent = "We'll reach out with other times shortly.";
+  } catch (e) { $("#err2").textContent = e.message; $("#sendNone").disabled = false; }
+};
+</script>
+{% endif %}
+</body>
+</html>

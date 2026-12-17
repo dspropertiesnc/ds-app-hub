@@ -43,6 +43,16 @@ def fmt_time(d):
     return d.strftime("%I:%M %p").lstrip("0")
 
 
+def short_time(d):
+    """9 AM, 12:30 PM"""
+    return (d.strftime("%I %p") if d.minute == 0 else d.strftime("%I:%M %p")).lstrip("0")
+
+
+def when_text(start, end, window):
+    """'at 10:00 AM' or 'between 9 AM and 12 PM'."""
+    return ("between %s and %s" % (short_time(start), short_time(end))) if window else ("at " + fmt_time(start))
+
+
 def link(appt):
     return "%s/inspections/visit/%s" % (PUBLIC_URL, appt["token"])
 
@@ -89,9 +99,11 @@ def message(kind, appt, staff=None, pets=False):
            "cancelled": "appt_cancelled"}[kind]
     if appt["key_entry"] and kind != "cancelled":
         key += "_key"
+    elif appt.get("window") and kind != "cancelled":
+        key += "_window"
     ctx = {"first_names": msgtemplates.first_names(appt["tenants"]), "address": appt["address"],
-           "date": fmt_day(start), "time": fmt_time(start), "window_start": fmt_time(start),
-           "window_end": fmt_time(end), "inspector": (staff or {}).get("name") or "our inspector",
+           "date": fmt_day(start), "time": fmt_time(start), "window_start": short_time(start),
+           "window_end": short_time(end), "inspector": (staff or {}).get("name") or "our inspector",
            "minutes": int((end - start).total_seconds() // 60), "link": link(appt)}
     return msgtemplates.render(msgtemplates.get(key + "_text"), ctx, pets=pets)
 
@@ -108,7 +120,7 @@ def _description(appt, staff, facts):
         lines.append("KEY ENTRY: tenants were told we'll use a key if they're not home.")
     if appt.get("notes"):
         lines += ["", appt["notes"]]
-    lines += ["", "Tenant link: " + link(appt), "Schedule: %s/inspections/appointments" % PUBLIC_URL]
+    lines += ["", "Tenant link: " + link(appt), "Inspections app: %s/inspections/calendar" % PUBLIC_URL]
     return "\n".join(lines)
 
 
@@ -210,13 +222,17 @@ def _check(staff_id, start, end, key_entry, facts, force=False, ignore_id=None):
 
 # ---------- actions ----------
 def book(lease_id, date, time, staff_id, kind="Routine maintenance walkthrough", minutes=None, end_time=None,
-         key_entry=False, notes="", notify=True, force=False, author="", address=None):
+         key_entry=False, notes="", notify=True, force=False, author="", address=None, window=False,
+         offer_id=None):
+    """window=True: an arrival window the tenant picked from time options (start-end), not a set time."""
     facts = lease_facts(lease_id)
     address = facts["address"] or address
     if not address:
         raise ValueError("Couldn't find that lease on the inspection schedule.")
     kind = kind if kind in KINDS else "Other"
-    start, end = _parse_times(date, time, minutes or DEFAULT_MINUTES.get(kind), end_time if key_entry else None)
+    window = bool(window) and not key_entry
+    start, end = _parse_times(date, time, minutes or DEFAULT_MINUTES.get(kind),
+                              end_time if (key_entry or window) else None)
     staff = _check(staff_id, start, end, key_entry, facts, force)
     tenants = [{"name": t.get("name") or "", "phone": t.get("phone") or "", "email": t.get("email") or ""}
                for t in facts["tenants"]]
@@ -224,16 +240,17 @@ def book(lease_id, date, time, staff_id, kind="Routine maintenance walkthrough",
         "lease_id": lease_id, "unit_id": facts["unit_id"], "address": address, "kind": kind,
         "start": start.isoformat(), "end": end.isoformat(), "staff_id": staff_id, "tenants": tenants,
         "key_entry": key_entry, "notes": (notes or "").strip()[:1000], "token": secrets.token_urlsafe(12),
-        "created_by": author, "history": [{"at": store._now(), "what": "Booked %s %s" % (
-            fmt_day(start), fmt_time(start)), "by": author or ""}]})
+        "created_by": author, "window": window, "offer_id": offer_id,
+        "history": [{"at": store._now(), "what": "Booked %s %s" % (
+            fmt_day(start), when_text(start, end, window or key_entry)), "by": author or ""}]})
     appt = store.appointment(appt_id)
     cal = _calendar(appt, staff, facts, "create")
     pets = bool(facts["pets"] or facts.get("pet_notes"))
     txt = _text(appt, "booked", staff, pets, str(appt_id)) if notify else "No text (staff chose not to)"
     rc = _rentcheck_due(address, start)
     store.log("appointments", "%s at %s: %s %s with %s. %s. %s. %s." % (
-        "Key entry" if key_entry else "Booked", address, fmt_day(start), fmt_time(start), staff["name"], cal, txt, rc),
-        ref=str(appt_id))
+        "Key entry" if key_entry else ("Tenant picked" if window else "Booked"), address, fmt_day(start),
+        when_text(start, end, window or key_entry), staff["name"], cal, txt, rc), ref=str(appt_id))
     return dict(store.appointment(appt_id), result={"calendar": cal, "text": txt, "rentcheck": rc})
 
 
@@ -250,9 +267,10 @@ def reschedule(appt_id, date, time, staff_id=None, minutes=None, end_time=None, 
     if not appt or appt["status"] not in OPEN:
         raise ValueError("That appointment isn't open.")
     key_entry = appt["key_entry"] if key_entry is None else bool(key_entry)
+    window = bool(appt.get("window")) and not key_entry
     staff_id = staff_id or appt["staff_id"]
     old_len = int((_dt(appt["end"]) - _dt(appt["start"])).total_seconds() // 60)
-    start, end = _parse_times(date, time, minutes or old_len, end_time if key_entry else None)
+    start, end = _parse_times(date, time, minutes or old_len, end_time if (key_entry or window) else None)
     facts = lease_facts(appt["lease_id"]) if appt["lease_id"] else {"pets": [], "pet_notes": [], "tenants": []}
     staff = _check(staff_id, start, end, key_entry, facts, force, ignore_id=appt["id"])
     store.update_appointment(appt["id"], start=start.isoformat(), end=end.isoformat(), staff_id=staff_id,
@@ -311,7 +329,7 @@ def tenant_request(token, what, message_text=""):
                              history=_history(appt, "Tenant asked to %s%s" % (
                                  "reschedule" if what == "reschedule" else "cancel", (": " + msg) if msg else ""),
                                               "tenant"))
-    text = "%s *%s* asked to %s the inspection on %s at %s.%s\n<%s/inspections/appointments|Open appointments>" % (
+    text = "%s *%s* asked to %s the inspection on %s at %s.%s\n<%s/inspections/|Open Inspections>" % (
         ":calendar:", appt["address"], "reschedule" if what == "reschedule" else "cancel",
         fmt_day(_dt(appt["start"])), fmt_time(_dt(appt["start"])),
         ("\n> " + msg.replace("\n", "\n> ")) if msg else "", PUBLIC_URL)
@@ -372,5 +390,6 @@ def upcoming_by_lease():
     for a in store.appointments(start_from=now().date().isoformat() + "T00:00:00", statuses=list(OPEN)):
         if a["lease_id"] and a["lease_id"] not in out:
             out[a["lease_id"]] = {"id": a["id"], "start": a["start"], "end": a["end"], "status": a["status"],
-                                  "key_entry": a["key_entry"], "staff_id": a["staff_id"]}
+                                  "key_entry": a["key_entry"], "window": a.get("window", False),
+                                  "staff_id": a["staff_id"]}
     return out

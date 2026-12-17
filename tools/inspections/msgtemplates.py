@@ -1,6 +1,7 @@
 """Editable text and email templates for tenant messages (Inspection Schedule and Appointments).
 
 Placeholders: {first_names} {address} {date} {time} {window_start} {window_end} {inspector} {minutes} {link}
+{options} (time options only: the windows offered, e.g. "Tue, Dec 22, 9 AM to 12 PM; Wed, Dec 23, 1 PM to 4 PM")
 Conditional blocks: [pets]...[/pets] shows only when the lease lists a pet (or an inspector noted one),
 [no pets]...[/no pets] only when it doesn't. Key entry is only offered to households without pets.
 
@@ -11,7 +12,7 @@ import re, html, json
 from . import store
 
 PLACEHOLDERS = ["first_names", "address", "date", "time", "window_start", "window_end", "inspector", "minutes",
-                "link"]
+                "link", "options"]
 
 DEFAULTS = {
     "walkthrough_email_subject": "Routine maintenance walkthrough at {address}",
@@ -59,6 +60,23 @@ If you have any questions or concerns regarding this walkthrough, feel free to r
     "appt_reminder_key_text": "Reminder from Doss & Spaulding Properties: we'll be at {address} tomorrow, {date}, "
                               "between {window_start} and {window_end} for your routine maintenance walkthrough. If "
                               "you're not home, we'll use a key and lock up when we're done. {link}",
+    "offer_text": "Hi {first_names}, this is Doss & Spaulding Properties. It's time for your routine maintenance "
+                  "walkthrough at {address}. Please pick the time window that works best for you here: {link} "
+                  "Options: {options}. Windows fill up, so please pick soon. [pets]Please plan to have your pets "
+                  "secured during the visit. [/pets]Please make sure your HVAC filters have been changed in the last "
+                  "3 months; if not, we'll replace them during the visit and bill your ledger. Questions? 336-810-1822",
+    "offer_reminder_text": "Reminder from Doss & Spaulding Properties: please pick a time for your routine maintenance "
+                           "walkthrough at {address}: {link} If none of the times work, you can tell us on that page. "
+                           "Questions? 336-810-1822",
+    "appt_booked_window_text": "Thanks {first_names}! Your routine maintenance walkthrough at {address} is booked for "
+                               "{date} between {window_start} and {window_end} with {inspector}.[pets] Please have your "
+                               "pets secured during the visit.[/pets] Need a different time? {link}",
+    "appt_moved_window_text": "Hi {first_names}, update from Doss & Spaulding Properties: your routine maintenance "
+                              "walkthrough at {address} is now {date} between {window_start} and {window_end} with "
+                              "{inspector}. Need a different time? {link}",
+    "appt_reminder_window_text": "Reminder from Doss & Spaulding Properties: your routine maintenance walkthrough at "
+                                 "{address} is tomorrow, {date}, between {window_start} and {window_end}.[pets] Please "
+                                 "have your pets secured.[/pets] Need a different time? {link}",
     "appt_cancelled_text": "Hi {first_names}, Doss & Spaulding Properties here. Your routine maintenance walkthrough at "
                            "{address} on {date} at {time} has been cancelled. We'll reach out to set a new time.",
     "email_signature": """Best regards,
@@ -79,6 +97,11 @@ LABELS = {
     "appt_moved_key_text": "Key entry moved: text",
     "appt_reminder_text": "Day-before reminder: text",
     "appt_reminder_key_text": "Day-before reminder, key entry: text",
+    "offer_text": "Time options: text",
+    "offer_reminder_text": "Time options reminder (1 day, no pick yet): text",
+    "appt_booked_window_text": "Window booked (tenant picked it): text",
+    "appt_moved_window_text": "Window moved: text",
+    "appt_reminder_window_text": "Day-before reminder, window: text",
     "appt_cancelled_text": "Appointment cancelled: text",
     "email_signature": "Email signature (added to every email)",
 }

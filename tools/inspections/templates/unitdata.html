@@ -1,20 +1,9 @@
-{% extends "base.html" %}
-{% block title %}Missing Unit Data — Doss &amp; Spaulding{% endblock %}
-{% block nav %}<a href="/inspections/">Inspections</a> · <a href="/inspections/schedule">Schedule</a> · <a href="/">All tools</a>{% endblock %}
+{% extends "_insp_shell.html" %}
+{% block title %}Missing unit data{% endblock %}
 {% block style %}
-  main{max-width:1100px}
-  h1{font-size:22px;margin:4px 0 2px}
-  .sub{color:var(--gray);font-size:13px;margin:0 0 14px}
-  .card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
-  .card h2{font-size:15px;margin:0 0 10px}
   .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
   .pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:12px;background:#fbfaf7;cursor:pointer}
   .pill.on{background:var(--accent);color:#fff;border-color:var(--accent)}
-  button{background:var(--accent);color:#fff;border:0;border-radius:7px;padding:7px 12px;font-weight:600;font-size:13px;cursor:pointer}
-  button.sec{background:#fff;color:var(--accent-dark);border:1px solid var(--accent)}
-  button.danger{background:#fff;color:#b71c1c;border:1px solid #e0a3a3}
-  button:disabled{opacity:.45;cursor:default}
-  .muted{color:var(--gray);font-size:13px}.err{color:#c62828}.ok{color:#2e7d32}
   .help{font-size:12px;color:var(--gray);margin-top:6px}
   table{width:100%;border-collapse:collapse;font-size:13px}
   td,th{padding:7px 5px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
@@ -27,6 +16,7 @@
   #status{font-size:13px;min-height:18px}
 {% endblock %}
 {% block content %}
+<p class="muted" style="margin:0 0 4px;font-size:13px"><a href="/inspections/settings">‹ Settings</a></p>
 <h1>Missing unit data</h1>
 <p class="sub">Fills blank HVAC filter sizes and locations, the water shutoff location and appliance details (brand, model, serial, gas or electric) in Rentvine from the RentCheck inspections already on file. A field that already has something in it is never changed. Newer reports win over older ones, and an older report never adds back an appliance a newer one doesn't show.</p>
 
