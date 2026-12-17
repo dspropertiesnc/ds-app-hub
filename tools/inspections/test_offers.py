@@ -65,6 +65,55 @@ class OfferTests(unittest.TestCase):
         self.assertEqual(o4["sent_at"], "")                               # not texted: never reminded or flagged
         self.assertIn("No tenant phone", o4["history"][-1]["what"])
 
+    def test_key_entry_for_several_homes(self):
+        sched = {"rows": [{"lease_id": "L1", "lat": 36.20, "lng": -79.84}, {"lease_id": "L3", "lat": 36.10, "lng": -79.84},
+                          {"lease_id": "L4", "lat": 36.30, "lng": -79.84}, {"lease_id": "L2", "lat": 36.11, "lng": -79.84}]}
+        with mock.patch("tools.inspections.schedule.load", return_value=sched):
+            plan = appts.plan_key_entry(["L1", "L2", "L3", "L4"], "2026-12-03", "09:00", 3, 2)
+            self.assertEqual([p["lease_id"] for p in plan], ["L3", "L2", "L1", "L4"])   # nearest-next from the office
+            self.assertEqual([p["window"] for p in plan], [1, 1, 2, 2])
+            self.assertEqual(plan[2]["when"], "12 PM to 3 PM")
+            self.assertTrue(plan[1]["pets"])                                         # warning, not a block
+            r = appts.book_key_entry(["L1", "L2", "L3", "L4"], "2026-12-03", "brooks", per_window=2, author="Brooks")
+            self.assertEqual(sorted(x["lease_id"] for x in r["booked"]), ["L1", "L3", "L4"])
+            self.assertEqual(r["skipped"][0]["lease_id"], "L2")
+            self.assertIn("pets", r["skipped"][0]["why"])
+            r2 = appts.book_key_entry(["L2"], "2026-12-03", "brooks", pets_ok=True)
+            self.assertEqual(len(r2["booked"]), 1)
+            again = appts.plan_key_entry(["L1"], "2026-12-04")
+            self.assertIn("already booked", again[0]["problem"])
+        t = self.texts()
+        self.assertIn("let ourselves in with a key", t[0])
+        self.assertNotIn("put away", t[0])
+        self.assertIn("pets are put away or crated", t[-1])                       # L2 text asks to put the dog away
+        a = store.appointment(r["booked"][0]["id"])
+        self.assertTrue(a["key_entry"])
+        late = appts.book_key_entry(["L4"], "2026-12-01", "brooks", start_time="15:00")    # under 24 hours' notice
+        self.assertFalse(late["booked"])
+        self.assertIn("already booked", late["skipped"][0]["why"])
+        late = appts.book_key_entry(["L3"], "2026-12-01", "brooks", start_time="15:00", pets_ok=True)
+        self.assertIn("already booked", late["skipped"][0]["why"])
+        store.update_appointment(a["id"], status="cancelled")
+        late = appts.book_key_entry([a["lease_id"]], "2026-12-01", "brooks", start_time="15:00")
+        self.assertIn("notice", late["skipped"][0]["why"])
+
+    def test_single_key_entry_with_pets_needs_the_box(self):
+        with self.assertRaisesRegex(ValueError, "pets box"):
+            appts.book("L2", "2026-12-03", "09:00", "brooks", end_time="12:00", key_entry=True)
+        a = appts.book("L2", "2026-12-03", "09:00", "brooks", end_time="12:00", key_entry=True, pets_ok=True)
+        self.assertTrue(a["key_entry"])
+        appts.reschedule(a["id"], "2026-12-04", "09:00", end_time="12:00")             # keeps working once accepted
+
+    def test_booking_directly_closes_time_options(self):
+        offers.send(["L1"], WINS, "brooks")
+        appts.book("L1", "2026-12-04", "10:00", "brooks")
+        o = store.offers(lease_id="L1")[0]
+        self.assertEqual(o["status"], "replaced")
+        self.text.reset_mock()
+        with mock.patch.object(appts, "now", return_value=self.now + datetime.timedelta(hours=30)):
+            offers.tick()
+        self.assertEqual(self.texts(), [])                                         # no reminder for a booked home
+
     def test_validation(self):
         with self.assertRaises(ValueError):
             offers.send(["L1"], [{"date": "2026-11-30", "start": "09:00", "end": "12:00"}], "brooks")   # past

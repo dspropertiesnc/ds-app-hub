@@ -423,9 +423,28 @@ def api_appointment_book():
     try:
         a = appts.book(d.get("lease_id"), d.get("date"), d.get("time"), d.get("staff_id"), d.get("kind") or
                        "Routine maintenance walkthrough", d.get("minutes"), d.get("end_time"), bool(d.get("key_entry")),
-                       d.get("notes") or "", d.get("notify", True) is not False, bool(d.get("force")), _who())
+                       d.get("notes") or "", d.get("notify", True) is not False, bool(d.get("force")), _who(),
+                       pets_ok=bool(d.get("pets_ok")))
         a.pop("token", None)
         return jsonify(a)
+    except Exception as e:
+        return _err(e)
+
+
+@bp.route("/api/appointments/key-entry", methods=["POST"])
+def api_key_entry():
+    """Several homes, one day, key entry. preview=true returns the plan without booking or texting."""
+    d = request.get_json(silent=True) or {}
+    args = dict(lease_ids=d.get("lease_ids") or [], date=d.get("date"), start_time=d.get("start_time") or "09:00",
+                window_hours=d.get("window_hours") or 3, per_window=d.get("per_window") or 4,
+                order=d.get("order") or "route")
+    try:
+        if d.get("preview"):
+            return jsonify({"plan": appts.plan_key_entry(**args), "notice_hours": appts.KEY_NOTICE_HOURS})
+        return jsonify(appts.book_key_entry(staff_id=d.get("staff_id"), kind=d.get("kind") or
+                                            "Routine maintenance walkthrough", notes=d.get("notes") or "",
+                                            notify=d.get("notify", True) is not False,
+                                            pets_ok=bool(d.get("pets_ok")), author=_who(), **args))
     except Exception as e:
         return _err(e)
 

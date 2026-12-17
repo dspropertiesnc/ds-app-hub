@@ -1,11 +1,12 @@
-<!-- Schedule visits: send time options to one or more homes (tenants pick), or book a set time for one home. -->
+<!-- Schedule visits: send time options (tenants pick), key entry for several homes on one day, or a set time for 1 home. -->
 <div class="sv-bg hide" id="svBg">
   <div class="sv" role="dialog" aria-modal="true" aria-labelledby="svTitle">
     <header>
       <h2 id="svTitle">Schedule visits <button class="x" type="button" id="svX" aria-label="Close">&times;</button></h2>
       <div class="seg" style="margin-top:12px" id="svMode">
-        <button type="button" data-m="options" class="on">Send time options</button>
-        <button type="button" data-m="book">Book a set time</button>
+        <button type="button" data-m="options" class="on">Time options</button>
+        <button type="button" data-m="key">Key entry</button>
+        <button type="button" data-m="book">Set time</button>
       </div>
     </header>
     <div class="body">
@@ -35,6 +36,23 @@
         <div class="muted" style="font-size:12.5px;margin-top:6px">They tap the link, pick a window, and it books itself: calendar invite for the inspector, confirmation text for them. No pick in a day: 1 reminder. No pick in 2 days: it shows on Today.</div>
       </div>
 
+      <div id="svKey" hidden>
+        <p class="muted" style="font-size:12.5px;margin:10px 0 0">No need for anyone to be home. Each household is texted its window, and we use a key if they're out.</p>
+        <div class="grid2" style="margin-top:12px">
+          <label class="f">Day<input type="date" id="keDate"></label>
+          <label class="f">First window starts<input type="time" id="keStart" step="900" value="09:00"></label>
+          <label class="f">Window length<select id="keHours"><option value="2">2 hours</option><option value="3" selected>3 hours</option><option value="4">4 hours</option></select></label>
+          <label class="f">Homes per window<select id="kePer"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>8</option></select></label>
+          <label class="f">Inspector<select id="keStaff"></select></label>
+          <label class="f">Order<select id="keOrder"><option value="route">Best driving order from the office</option><option value="given">The order I added them</option></select></label>
+          <label class="f">Visit type<select id="keKind"></select></label>
+        </div>
+        <div class="sec-h">The plan</div>
+        <div class="facts" id="kePlan">Add homes to see who gets which window.</div>
+        <label class="chk" id="kePetsW" hidden><input type="checkbox" id="kePets"> <span id="kePetsTxt"></span></label>
+        <input type="text" id="keNotes" placeholder="Notes for the inspector (optional)" style="width:100%;margin-top:10px">
+      </div>
+
       <div id="svBook" hidden>
         <div class="facts" id="svFacts" style="margin-top:12px">Pick 1 home.</div>
         <div class="grid2" style="margin-top:12px">
@@ -46,6 +64,7 @@
           <label class="f">Visit type<select id="bkKind"></select></label>
         </div>
         <label class="chk"><input type="checkbox" id="bkKey"> <span>Key entry: we'll use a key if they're not home <span class="muted" id="bkKeyWhy"></span></span></label>
+        <label class="chk" id="bkPetsW" hidden><input type="checkbox" id="bkPets"> <span id="bkPetsTxt"></span></label>
         <input type="text" id="bkNotes" placeholder="Notes for the inspector (optional)" style="width:100%;margin-top:10px">
       </div>
 
@@ -83,25 +102,26 @@ window.SV = (() => {
       HOMES = h.homes || []; META = m;
       g("svHomeList").innerHTML = HOMES.map(x => `<option value="${esc(x.address)}">${esc(({overdue: "Overdue", soon: "Due soon", ok: "OK", done: "Done"})[x.status] || "")}${x.due ? " · due " + esc(x.due) : ""}</option>`).join("");
       const st = META.staff.map(s => `<option value="${esc(s.id)}">${esc(s.name)}${s.role ? " (" + esc(s.role) + ")" : ""}</option>`).join("");
-      g("svStaff").innerHTML = st; g("bkStaff").innerHTML = st;
-      const insp = META.staff.find(s => /inspector/i.test(s.role || "")); if(insp){ g("svStaff").value = insp.id; g("bkStaff").value = insp.id; }
+      g("svStaff").innerHTML = st; g("bkStaff").innerHTML = st; g("keStaff").innerHTML = st;
+      const insp = META.staff.find(s => /inspector/i.test(s.role || "")); if(insp){ g("svStaff").value = insp.id; g("bkStaff").value = insp.id; g("keStaff").value = insp.id; }
       const kinds = META.kinds.map(k => `<option>${esc(k)}</option>`).join("");
-      g("svKind").innerHTML = kinds; g("bkKind").innerHTML = kinds;
+      g("svKind").innerHTML = kinds; g("bkKind").innerHTML = kinds; g("keKind").innerHTML = kinds;
     }
   }
 
   function renderHomes(){
     g("svHomes").innerHTML = picked.map(h => `<span class="home">${esc(h.address)} ${statusPill(h)}<button type="button" data-rm="${esc(h.lease_id)}" aria-label="Remove">&times;</button></span>`).join("")
       || '<span class="muted" style="font-size:13.5px">No homes yet.</span>';
-    g("svHomes").querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { picked = picked.filter(x => String(x.lease_id) !== b.dataset.rm); renderHomes(); preview(); loadFacts(); });
+    g("svHomes").querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { picked = picked.filter(x => String(x.lease_id) !== b.dataset.rm); renderHomes(); preview(); loadFacts(); plan(); });
     const n = picked.length;
-    g("svHomeHint").textContent = mode === "book" && n > 1 ? "Booking a set time works for 1 home at a time; the first one is used. Use time options for several." :
+    g("svHomeHint").textContent = mode === "book" && n > 1 ? "A set time is for 1 home; the first one is used. Use Key entry or Time options for several." :
       (mode === "options" && n > 1 ? `All ${n} homes get the same windows; each window holds ${g("svCap").value} home${g("svCap").value === "1" ? "" : "s"}.` : "");
     goLabel();
   }
   function goLabel(){
     if(done){ g("svGo").textContent = "Done"; return; }
     const n = picked.length;
+    if(mode === "key"){ const k = keyCount(); g("svGo").textContent = k ? `Book key entry for ${k} home${k === 1 ? "" : "s"}` : "Book key entry"; return; }
     g("svGo").textContent = mode === "options" ? (n > 1 ? `Send to ${n} homes` : "Send time options") : "Book it";
   }
 
@@ -144,26 +164,65 @@ window.SV = (() => {
     const pets = facts.pets.length ? `<span class="pill amber">Pets: ${esc(facts.pets.map(p => p.type + (p.name ? " (" + p.name + ")" : "")).join(", "))}</span>` : '<span class="pill green">No pets</span>';
     const open = facts.open.length ? `<div class="err" style="margin-top:4px">Already booked: ${facts.open.map(a => new Date(a.start).toLocaleString([], {weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit"})).join(", ")}</div>` : "";
     g("svFacts").innerHTML = `<b>${esc(h.address)}</b> ${pets}<div style="margin-top:4px">${t}</div>${open}`;
-    const blocked = facts.key_entry_blockers.length;
-    g("bkKey").checked = false; g("bkKey").disabled = !!blocked;
-    g("bkKeyWhy").textContent = blocked ? "(not allowed: " + facts.key_entry_blockers.join("; ") + ")" : `(needs ${META.key_notice_hours} hours' notice; no pets only)`;
+    g("bkKey").checked = false; g("bkPets").checked = false;
+    g("bkKeyWhy").textContent = `(needs ${META.key_notice_hours} hours' notice)`;
+    g("bkPetsTxt").innerHTML = facts.key_entry_blockers.length ? `<b class="err">Pets:</b> ${esc(facts.key_entry_blockers.join("; "))}. Book key entry anyway; the text asks them to put the pets away.` : "";
     keyToggle();
   }
   function keyToggle(){
     const k = g("bkKey").checked;
     g("bkEndW").hidden = !k; g("bkLenW").hidden = k;
+    g("bkPetsW").hidden = !(k && facts && facts.key_entry_blockers.length);
     if(k && !g("bkEnd").value && g("bkTime").value){ const [h, m] = g("bkTime").value.split(":").map(Number); g("bkEnd").value = String(Math.min(h+3, 20)).padStart(2,"0") + ":" + String(m).padStart(2,"0"); }
   }
   g("bkKey").onchange = keyToggle;
   g("bkKind").onchange = () => { g("bkLen").value = META.default_minutes[g("bkKind").value] || 30; };
   g("svCap").onchange = renderHomes;
 
+  // ----- key entry for several homes -----
+  let PLAN = [], kt = null;
+  const kePetCount = () => PLAN.filter(p => !p.problem && p.pets.length).length;
+  function keyCount(){ return PLAN.filter(p => !p.problem && (!p.pets.length || g("kePets").checked)).length; }
+  function keyBody(){ return {lease_ids: picked.map(h => h.lease_id), date: g("keDate").value, start_time: g("keStart").value,
+    window_hours: +g("keHours").value, per_window: +g("kePer").value, order: g("keOrder").value}; }
+  function planSoon(){ clearTimeout(kt); kt = setTimeout(plan, 250); }
+  async function plan(){
+    if(mode !== "key") return;
+    if(!picked.length){ PLAN = []; g("kePlan").textContent = "Add homes to see who gets which window."; g("kePetsW").hidden = true; goLabel(); return; }
+    try{ PLAN = (await api("appointments/key-entry", Object.assign(keyBody(), {preview: true}))).plan; }
+    catch(e){ PLAN = []; g("kePlan").innerHTML = `<span class="err">${esc(e.message)}</span>`; goLabel(); return; }
+    const first = PLAN.length ? new Date(PLAN[0].start) : null;
+    const short = first && (first - new Date()) < META.key_notice_hours * 36e5;
+    let html = "", w = 0;
+    PLAN.forEach(p => {
+      if(p.window !== w){ w = p.window; html += `<div style="font-weight:800;margin:${w > 1 ? "10px" : "0"} 0 4px">Window ${w} · ${esc(p.when)}</div>`; }
+      const flag = p.problem ? `<span class="pill red">Skipped: ${esc(p.problem)}</span>` : p.pets.length ? `<span class="pill amber">⚠ Pets: ${esc(p.pets.join("; "))}</span>` : "";
+      html += `<div style="padding:3px 0 3px 10px;border-left:3px solid ${p.problem ? "var(--red)" : p.pets.length ? "var(--amber)" : "var(--line)"}">${esc(p.address)} ${flag}${p.warn ? ` <span class="muted">(${esc(p.warn)})</span>` : ""}<div class="muted" style="font-size:12px">${esc(p.tenants.join(", "))}</div></div>`;
+    });
+    if(short) html = `<div class="err" style="margin-bottom:8px">Key entry needs ${META.key_notice_hours} hours' notice; pick a later day.</div>` + html;
+    g("kePlan").innerHTML = html;
+    const np = kePetCount();
+    g("kePetsW").hidden = !np;
+    g("kePetsTxt").innerHTML = `Include the ${np} home${np === 1 ? "" : "s"} with pets. Their text asks them to put the pets away or crate them. Unticked, they're left out so you can send them time options.`;
+    goLabel();
+  }
+  ["keDate","keStart","keHours","kePer","keOrder"].forEach(id => g(id).onchange = planSoon);
+  g("kePets").onchange = goLabel;
+  async function bookKeys(){
+    const r = await api("appointments/key-entry", Object.assign(keyBody(), {staff_id: g("keStaff").value, kind: g("keKind").value,
+      notes: g("keNotes").value, notify: g("svNotify").checked, pets_ok: g("kePets").checked}));
+    g("svMsg").innerHTML = r.booked.length ? `<span class="okc"><b>Booked key entry for ${r.booked.length} home${r.booked.length === 1 ? "" : "s"}.</b></span>`
+      : `<span class="err"><b>Nothing was booked.</b></span>`;
+    g("svResult").innerHTML = `<div class="res">${r.booked.map(x => `<p><b>${esc(x.address)}</b> · ${esc(x.when)} · ${esc(x.text)}</p>`).join("")}
+      ${r.skipped.map(x => `<p class="err"><b>${esc(x.address || x.lease_id)}</b> left out: ${esc(x.why)}</p>`).join("")}</div>`;
+  }
+
   function setMode(m){
     mode = m;
     document.querySelectorAll("#svMode button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
-    g("svOptions").hidden = m !== "options"; g("svBook").hidden = m !== "book";
-    g("svTitle").firstChild.textContent = m === "options" ? "Schedule visits " : "Book a set time ";
-    renderHomes(); preview(); loadFacts();
+    g("svOptions").hidden = m !== "options"; g("svBook").hidden = m !== "book"; g("svKey").hidden = m !== "key";
+    g("svTitle").firstChild.textContent = ({options: "Schedule visits ", key: "Key entry ", book: "Book a set time "})[m];
+    renderHomes(); preview(); loadFacts(); plan();
   }
   document.querySelectorAll("#svMode button").forEach(b => b.onclick = () => { if(!done) setMode(b.dataset.m); });
 
@@ -171,7 +230,7 @@ window.SV = (() => {
     const h = HOMES.find(x => x.address === g("svFind").value);
     if(!h) return;
     if(!picked.some(x => x.lease_id === h.lease_id)) picked.push(h);
-    g("svFind").value = ""; renderHomes(); preview(); loadFacts();
+    g("svFind").value = ""; renderHomes(); preview(); loadFacts(); plan();
   });
 
   async function go(){
@@ -187,6 +246,9 @@ window.SV = (() => {
         g("svResult").innerHTML = `<div class="res">${r.sent.map(x => `<p><b>${esc(x.address)}</b> · ${esc(x.text)} · <a href="#" data-copy="${esc(x.link)}">copy their link</a></p>`).join("")}
           ${r.skipped.map(x => `<p class="err"><b>${esc(x.address || x.lease_id)}</b> skipped: ${esc(x.why)}</p>`).join("")}</div>`;
         g("svResult").querySelectorAll("[data-copy]").forEach(a => a.onclick = ev => { ev.preventDefault(); navigator.clipboard.writeText(a.dataset.copy); a.textContent = "copied"; });
+      }else if(mode === "key"){
+        if(!keyCount()) throw new Error(kePetCount() ? "Every home left has pets. Tick the pets box to include them." : "No homes can be booked; see the plan.");
+        await bookKeys();
       }else{
         await book(false); return;
       }
@@ -197,7 +259,8 @@ window.SV = (() => {
   async function book(force){
     const h = picked[0];
     const body = {lease_id: h.lease_id, kind: g("bkKind").value, date: g("bkDate").value, time: g("bkTime").value, staff_id: g("bkStaff").value,
-                  key_entry: g("bkKey").checked, notes: g("bkNotes").value, notify: g("svNotify").checked, force: !!force};
+                  key_entry: g("bkKey").checked, notes: g("bkNotes").value, notify: g("svNotify").checked, force: !!force,
+                  pets_ok: g("bkPets").checked};
     if(body.key_entry) body.end_time = g("bkEnd").value; else body.minutes = +g("bkLen").value;
     try{
       const r = await api("appointments/book", body);
@@ -217,7 +280,9 @@ window.SV = (() => {
     done = false; busy = false; g("svCancel").hidden = false; g("svMsg").textContent = ""; g("svResult").innerHTML = ""; g("svGo").disabled = false;
     g("svNotify").checked = true; g("bkNotes").value = "";
     wins = defaultWins(); renderWins();
-    const t = bizDay(new Date(), 1); g("bkDate").value = iso(t);
+    const t = bizDay(new Date(), 1); g("bkDate").value = iso(t); g("keDate").value = iso((() => { const d = new Date(t); d.setHours(9, 0, 0, 0);
+      return (d - new Date()) >= ((META && META.key_notice_hours) || 24) * 36e5 ? t : bizDay(t, 1); })());
+    g("kePets").checked = false; g("keNotes").value = ""; PLAN = [];
     try{ await ensure(); }catch(e){ g("svMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
     picked = (opts.leases || []).map(l => typeof l === "object" ? l : (HOMES.find(h => String(h.lease_id) === String(l)) || null)).filter(Boolean);
     setMode(opts.mode || "options");

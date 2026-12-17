@@ -3,7 +3,7 @@
 Placeholders: {first_names} {address} {date} {time} {window_start} {window_end} {inspector} {minutes} {link}
 {options} (time options only: the windows offered, e.g. "Tue, Dec 22, 9 AM to 12 PM; Wed, Dec 23, 1 PM to 4 PM")
 Conditional blocks: [pets]...[/pets] shows only when the lease lists a pet (or an inspector noted one),
-[no pets]...[/no pets] only when it doesn't. Key entry is only offered to households without pets.
+[no pets]...[/no pets] only when it doesn't. Key entry with pets needs staff to confirm the pets will be put away.
 
 Emails: plain-text templates; the hub turns them into a formatted email (blank line = new paragraph,
 "- " lines = bullets, a short line ending in ":" = bold heading) and adds the signature.
@@ -48,18 +48,21 @@ If you have any questions or concerns regarding this walkthrough, feel free to r
     "appt_booked_key_text": "Hi {first_names}, this is Doss & Spaulding Properties. We'll be at {address} on {date} "
                             "between {window_start} and {window_end} for your routine maintenance walkthrough. If "
                             "you're not home, we'll let ourselves in with a key and lock up when we're done. "
+                            "[pets]Please make sure your pets are put away or crated before we arrive. [/pets]"
                             "Questions or need a different day? {link}",
     "appt_moved_text": "Hi {first_names}, update from Doss & Spaulding Properties: your routine maintenance walkthrough "
                        "at {address} has moved to {date} at {time} with {inspector}. Need a different time? {link}",
     "appt_moved_key_text": "Hi {first_names}, update from Doss & Spaulding Properties: we'll now be at {address} on "
                            "{date} between {window_start} and {window_end} for your routine maintenance walkthrough. "
-                           "If you're not home, we'll use a key and lock up when we're done. Questions? {link}",
+                           "If you're not home, we'll use a key and lock up when we're done. "
+                           "[pets]Please have your pets put away or crated. [/pets]Questions? {link}",
     "appt_reminder_text": "Reminder from Doss & Spaulding Properties: your routine maintenance walkthrough at {address} "
                           "is tomorrow, {date} at {time}.[pets] Please have your pets secured.[/pets] Need a "
                           "different time? {link}",
     "appt_reminder_key_text": "Reminder from Doss & Spaulding Properties: we'll be at {address} tomorrow, {date}, "
                               "between {window_start} and {window_end} for your routine maintenance walkthrough. If "
-                              "you're not home, we'll use a key and lock up when we're done. {link}",
+                              "you're not home, we'll use a key and lock up when we're done.[pets] Please have your "
+                              "pets put away or crated.[/pets] {link}",
     "offer_text": "Hi {first_names}, this is Doss & Spaulding Properties. It's time for your routine maintenance "
                   "walkthrough at {address}. Please pick the time window that works best for you here: {link} "
                   "Options: {options}. Windows fill up, so please pick soon. [pets]Please plan to have your pets "

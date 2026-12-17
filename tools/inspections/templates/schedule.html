@@ -95,6 +95,7 @@
 <div class="selbar" id="selbar">
   <b id="selN">0 selected</b><span class="hint" id="selHint">Tick homes to text them time options or plan a route.</span>
   <button id="sendOpts">Send time options</button>
+  <button class="sec" id="keyOpts">Key entry</button>
   <button class="sec" id="planBtn">Plan route</button>
   <button class="sec" id="pickOverdue">Select overdue</button>
   <button class="sec" id="selClear">Clear</button>
@@ -323,7 +324,7 @@ function updatePickUI(){
   const n = PICK.size;
   $("#selbar").classList.toggle("none", !n); document.body.classList.toggle("has-sel", !!n);
   $("#selN").textContent = `${n} selected`;
-  ["#sendOpts", "#planBtn", "#selClear", "#selN"].forEach(id => $(id).hidden = !n); $("#selHint").hidden = !!n;
+  ["#sendOpts", "#keyOpts", "#planBtn", "#selClear", "#selN"].forEach(id => $(id).hidden = !n); $("#selHint").hidden = !!n;
   $("#sendOpts").textContent = PICK.size > 1 ? `Send time options to ${PICK.size}` : "Send time options";
   $("#planBtn").disabled = !mapped; $("#planBtn").title = mapped < PICK.size ? `${PICK.size - mapped} without a map location are left off the route` : "";
   $("#routeBox").style.display = ROUTE ? "block" : "none";
@@ -413,6 +414,7 @@ $("#pickOverdue").onclick = () => { (DATA.rows || []).forEach(r => { if(r.status
 $("#planBtn").onclick = planRoute;
 $("#selClear").onclick = () => { PICK.clear(); ROUTE = null; updatePickUI(); render(); };
 $("#sendOpts").onclick = () => SV.open({leases: [...PICK]});
+$("#keyOpts").onclick = () => SV.open({leases: ROUTE ? ROUTE.stops.map(x => x.row.lease_id).concat([...PICK].filter(l => !ROUTE.stops.some(x => x.row.lease_id === l))) : [...PICK], mode: "key"});
 $("#pickShown").onchange = () => { (DATA.rows || []).filter(rowMatches).forEach(r => $("#pickShown").checked ? PICK.add(r.lease_id) : PICK.delete(r.lease_id)); ROUTE = null; updatePickUI(); render(); };
 $("#rulesLink").onclick = e => { e.preventDefault(); $("#rules").hidden = !$("#rules").hidden; };
 window.SV_after = () => { PICK.clear(); ROUTE = null; updatePickUI(); load(); };
