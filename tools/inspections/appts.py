@@ -5,7 +5,8 @@ Times are Greensboro local time (America/New_York), stored as "YYYY-MM-DDTHH:MM:
 
 Key entry: for tenants who are hard to schedule, staff can pick a day and a window and tell the tenants we'll
 use a key if they aren't home. Only allowed when the lease lists no pets and no inspector note reports an
-unauthorized pet, and only with at least KEY_NOTICE_HOURS (24) of notice.
+unauthorized pet unless staff tick that the pets will be put away, and only with at least
+KEY_NOTICE_HOURS (24) of notice.
 
 Tenants get a private link (/inspections/visit/<token>) in every text, where they can ask for a different time
 or ask to cancel. Those are requests: staff see them on the Appointments page and in #maintenance, and make
@@ -41,6 +42,16 @@ def fmt_day(d):
 
 def fmt_time(d):
     return d.strftime("%I:%M %p").lstrip("0")
+
+
+def short_time(d):
+    """9 AM, 12:30 PM"""
+    return (d.strftime("%I %p") if d.minute == 0 else d.strftime("%I:%M %p")).lstrip("0")
+
+
+def when_text(start, end, window):
+    """'at 10:00 AM' or 'between 9 AM and 12 PM'."""
+    return ("between %s and %s" % (short_time(start), short_time(end))) if window else ("at " + fmt_time(start))
 
 
 def link(appt):
@@ -89,9 +100,11 @@ def message(kind, appt, staff=None, pets=False):
            "cancelled": "appt_cancelled"}[kind]
     if appt["key_entry"] and kind != "cancelled":
         key += "_key"
+    elif appt.get("window") and kind != "cancelled":
+        key += "_window"
     ctx = {"first_names": msgtemplates.first_names(appt["tenants"]), "address": appt["address"],
-           "date": fmt_day(start), "time": fmt_time(start), "window_start": fmt_time(start),
-           "window_end": fmt_time(end), "inspector": (staff or {}).get("name") or "our inspector",
+           "date": fmt_day(start), "time": fmt_time(start), "window_start": short_time(start),
+           "window_end": short_time(end), "inspector": (staff or {}).get("name") or "our inspector",
            "minutes": int((end - start).total_seconds() // 60), "link": link(appt)}
     return msgtemplates.render(msgtemplates.get(key + "_text"), ctx, pets=pets)
 
@@ -108,7 +121,7 @@ def _description(appt, staff, facts):
         lines.append("KEY ENTRY: tenants were told we'll use a key if they're not home.")
     if appt.get("notes"):
         lines += ["", appt["notes"]]
-    lines += ["", "Tenant link: " + link(appt), "Schedule: %s/inspections/appointments" % PUBLIC_URL]
+    lines += ["", "Tenant link: " + link(appt), "Inspections app: %s/inspections/calendar" % PUBLIC_URL]
     return "\n".join(lines)
 
 
@@ -189,7 +202,7 @@ def _conflicts(staff_id, start, end, ignore_id=None):
     return out
 
 
-def _check(staff_id, start, end, key_entry, facts, force=False, ignore_id=None):
+def _check(staff_id, start, end, key_entry, facts, force=False, ignore_id=None, pets_ok=False):
     if start < now():
         raise ValueError("That time has already passed.")
     staff = _staff(staff_id)
@@ -197,8 +210,9 @@ def _check(staff_id, start, end, key_entry, facts, force=False, ignore_id=None):
         raise ValueError("Pick who is doing the inspection.")
     if key_entry:
         blockers = key_entry_blockers(facts)
-        if blockers:
-            raise ValueError("Key entry isn't allowed here: %s." % "; ".join(blockers))
+        if blockers and not pets_ok:
+            raise ValueError("Heads up on key entry: %s. Tick the pets box to book it anyway once the tenant "
+                             "knows to put the animals away." % "; ".join(blockers))
         if (start - now()).total_seconds() < KEY_NOTICE_HOURS * 3600:
             raise ValueError("Key entry needs at least %d hours' notice." % KEY_NOTICE_HOURS)
     clash = _conflicts(staff_id, start, end, ignore_id)
@@ -210,31 +224,136 @@ def _check(staff_id, start, end, key_entry, facts, force=False, ignore_id=None):
 
 # ---------- actions ----------
 def book(lease_id, date, time, staff_id, kind="Routine maintenance walkthrough", minutes=None, end_time=None,
-         key_entry=False, notes="", notify=True, force=False, author="", address=None):
+         key_entry=False, notes="", notify=True, force=False, author="", address=None, window=False,
+         offer_id=None, pets_ok=False):
+    """window=True: an arrival window the tenant picked from time options (start-end), not a set time."""
     facts = lease_facts(lease_id)
     address = facts["address"] or address
     if not address:
         raise ValueError("Couldn't find that lease on the inspection schedule.")
     kind = kind if kind in KINDS else "Other"
-    start, end = _parse_times(date, time, minutes or DEFAULT_MINUTES.get(kind), end_time if key_entry else None)
-    staff = _check(staff_id, start, end, key_entry, facts, force)
+    window = bool(window) and not key_entry
+    start, end = _parse_times(date, time, minutes or DEFAULT_MINUTES.get(kind),
+                              end_time if (key_entry or window) else None)
+    staff = _check(staff_id, start, end, key_entry, facts, force, pets_ok=pets_ok)
     tenants = [{"name": t.get("name") or "", "phone": t.get("phone") or "", "email": t.get("email") or ""}
                for t in facts["tenants"]]
     appt_id = store.add_appointment({
         "lease_id": lease_id, "unit_id": facts["unit_id"], "address": address, "kind": kind,
         "start": start.isoformat(), "end": end.isoformat(), "staff_id": staff_id, "tenants": tenants,
         "key_entry": key_entry, "notes": (notes or "").strip()[:1000], "token": secrets.token_urlsafe(12),
-        "created_by": author, "history": [{"at": store._now(), "what": "Booked %s %s" % (
-            fmt_day(start), fmt_time(start)), "by": author or ""}]})
+        "created_by": author, "window": window, "offer_id": offer_id,
+        "history": [{"at": store._now(), "what": "Booked %s %s" % (
+            fmt_day(start), when_text(start, end, window or key_entry)), "by": author or ""}]})
     appt = store.appointment(appt_id)
+    if not offer_id:
+        _close_offers(lease_id, appt_id, author)
     cal = _calendar(appt, staff, facts, "create")
     pets = bool(facts["pets"] or facts.get("pet_notes"))
     txt = _text(appt, "booked", staff, pets, str(appt_id)) if notify else "No text (staff chose not to)"
     rc = _rentcheck_due(address, start)
     store.log("appointments", "%s at %s: %s %s with %s. %s. %s. %s." % (
-        "Key entry" if key_entry else "Booked", address, fmt_day(start), fmt_time(start), staff["name"], cal, txt, rc),
-        ref=str(appt_id))
+        "Key entry" if key_entry else ("Tenant picked" if window else "Booked"), address, fmt_day(start),
+        when_text(start, end, window or key_entry), staff["name"], cal, txt, rc), ref=str(appt_id))
     return dict(store.appointment(appt_id), result={"calendar": cal, "text": txt, "rentcheck": rc})
+
+
+def _close_offers(lease_id, appt_id, author=""):
+    """Booked another way: stop any time options still out for this home (no more reminders or flags)."""
+    for o in store.offers(statuses=["open", "no_response", "none_work"], lease_id=lease_id):
+        hist = (o.get("history") or []) + [{"at": store._now(), "what": "Closed: booked directly", "by": author}]
+        store.update_offer(o["id"], status="replaced", appt_id=appt_id, history=hist)
+
+
+# ---------- key entry for several homes ----------
+OFFICE = tuple(float(x) for x in os.getenv("OFFICE_LATLNG", "36.0905,-79.8380").split(","))
+
+
+def _miles(a, b):
+    import math
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 3959 * 2 * math.asin(math.sqrt(h))
+
+
+def route_order(lease_ids):
+    """Nearest-next order starting from the office; homes without a map spot go last, in the order given."""
+    from . import schedule
+    rows = {r["lease_id"]: r for r in (schedule.load() or {}).get("rows", [])}
+    placed = [l for l in lease_ids if rows.get(l, {}).get("lat")]
+    rest = [l for l in lease_ids if l not in placed]
+    out, here = [], OFFICE
+    while placed:
+        nxt = min(placed, key=lambda l: _miles(here, (rows[l]["lat"], rows[l]["lng"])))
+        out.append(nxt); placed.remove(nxt); here = (rows[nxt]["lat"], rows[nxt]["lng"])
+    return out + rest
+
+
+def plan_key_entry(lease_ids, date, start_time="09:00", window_hours=3, per_window=4, order="route"):
+    """Which window each home gets. Homes fill windows in order, per_window at a time."""
+    lease_ids = [str(l) for l in dict.fromkeys(lease_ids or []) if l]
+    if not lease_ids:
+        raise ValueError("Pick at least 1 home.")
+    per_window = max(1, int(per_window or 4))
+    hours = float(window_hours or 3)
+    if not 1 <= hours <= 8:
+        raise ValueError("Windows can be 1 to 8 hours long.")
+    try:
+        first = datetime.datetime.fromisoformat("%sT%s" % (date, (start_time or "09:00")[:5]))
+    except (TypeError, ValueError):
+        raise ValueError("Pick a day and a start time.")
+    if order == "route":
+        lease_ids = route_order(lease_ids)
+    booked = upcoming_by_lease()
+    plan = []
+    for i, lid in enumerate(lease_ids):
+        f = lease_facts(lid)
+        n = i // per_window
+        s = first + datetime.timedelta(hours=hours * n)
+        e = s + datetime.timedelta(hours=hours)
+        item = {"lease_id": lid, "address": f.get("address") or lid, "window": n + 1,
+                "start": s.isoformat(), "end": e.isoformat(), "when": "%s to %s" % (short_time(s), short_time(e)),
+                "tenants": [t.get("name") for t in f.get("tenants") or []],
+                "pets": key_entry_blockers(f) if f.get("address") else [], "problem": ""}
+        if not f.get("address"):
+            item["problem"] = "not on the inspection schedule"
+        elif lid in booked:
+            item["problem"] = "already booked %s" % fmt_day(_dt(booked[lid]["start"]))
+        elif not any(t.get("phone") for t in f.get("tenants") or []):
+            item["warn"] = "no phone number, so no text"
+        if (s - now()).total_seconds() < KEY_NOTICE_HOURS * 3600:
+            item["problem"] = item["problem"] or "under %d hours' notice" % KEY_NOTICE_HOURS
+        if e.hour > 20 or (e.date() > s.date()):
+            item["problem"] = item["problem"] or "window runs past 8 PM"
+        plan.append(item)
+    return plan
+
+
+def book_key_entry(lease_ids, date, staff_id, start_time="09:00", window_hours=3, per_window=4, order="route",
+                   kind="Routine maintenance walkthrough", notes="", notify=True, pets_ok=False, author=""):
+    """Key-entry visits for several homes on one day: each household is texted its window."""
+    plan = plan_key_entry(lease_ids, date, start_time, window_hours, per_window, order)
+    out = {"booked": [], "skipped": []}
+    for p in plan:
+        if p["problem"]:
+            out["skipped"].append(dict(p, why=p["problem"]))
+            continue
+        if p["pets"] and not pets_ok:
+            out["skipped"].append(dict(p, why="pets: " + "; ".join(p["pets"])))
+            continue
+        s, e = _dt(p["start"]), _dt(p["end"])
+        try:
+            a = book(p["lease_id"], s.date().isoformat(), s.strftime("%H:%M"), staff_id, kind=kind,
+                     end_time=e.strftime("%H:%M"), key_entry=True, notes=notes, notify=notify,
+                     force=True, author=author, pets_ok=pets_ok)   # homes share a window on purpose
+            out["booked"].append(dict(p, id=a["id"], text=a["result"]["text"], calendar=a["result"]["calendar"]))
+        except ValueError as ex:
+            out["skipped"].append(dict(p, why=str(ex)))
+    if out["booked"]:
+        store.log("appointments", "Key entry for %d home%s on %s (%s)" % (
+            len(out["booked"]), "" if len(out["booked"]) == 1 else "s", fmt_day(_dt(plan[0]["start"])),
+            author or "staff"))
+    return out
 
 
 def _rentcheck_due(address, start):
@@ -250,11 +369,13 @@ def reschedule(appt_id, date, time, staff_id=None, minutes=None, end_time=None, 
     if not appt or appt["status"] not in OPEN:
         raise ValueError("That appointment isn't open.")
     key_entry = appt["key_entry"] if key_entry is None else bool(key_entry)
+    window = bool(appt.get("window")) and not key_entry
     staff_id = staff_id or appt["staff_id"]
     old_len = int((_dt(appt["end"]) - _dt(appt["start"])).total_seconds() // 60)
-    start, end = _parse_times(date, time, minutes or old_len, end_time if key_entry else None)
+    start, end = _parse_times(date, time, minutes or old_len, end_time if (key_entry or window) else None)
     facts = lease_facts(appt["lease_id"]) if appt["lease_id"] else {"pets": [], "pet_notes": [], "tenants": []}
-    staff = _check(staff_id, start, end, key_entry, facts, force, ignore_id=appt["id"])
+    staff = _check(staff_id, start, end, key_entry, facts, force, ignore_id=appt["id"],
+                   pets_ok=bool(appt["key_entry"]))   # pets were already accepted when it was booked
     store.update_appointment(appt["id"], start=start.isoformat(), end=end.isoformat(), staff_id=staff_id,
                              key_entry=key_entry, status="scheduled", reminder_sent="", reminder_tries=0,
                              tenant_request=None,
@@ -311,7 +432,7 @@ def tenant_request(token, what, message_text=""):
                              history=_history(appt, "Tenant asked to %s%s" % (
                                  "reschedule" if what == "reschedule" else "cancel", (": " + msg) if msg else ""),
                                               "tenant"))
-    text = "%s *%s* asked to %s the inspection on %s at %s.%s\n<%s/inspections/appointments|Open appointments>" % (
+    text = "%s *%s* asked to %s the inspection on %s at %s.%s\n<%s/inspections/|Open Inspections>" % (
         ":calendar:", appt["address"], "reschedule" if what == "reschedule" else "cancel",
         fmt_day(_dt(appt["start"])), fmt_time(_dt(appt["start"])),
         ("\n> " + msg.replace("\n", "\n> ")) if msg else "", PUBLIC_URL)
@@ -372,5 +493,6 @@ def upcoming_by_lease():
     for a in store.appointments(start_from=now().date().isoformat() + "T00:00:00", statuses=list(OPEN)):
         if a["lease_id"] and a["lease_id"] not in out:
             out[a["lease_id"]] = {"id": a["id"], "start": a["start"], "end": a["end"], "status": a["status"],
-                                  "key_entry": a["key_entry"], "staff_id": a["staff_id"]}
+                                  "key_entry": a["key_entry"], "window": a.get("window", False),
+                                  "staff_id": a["staff_id"]}
     return out

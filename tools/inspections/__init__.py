@@ -12,27 +12,20 @@ Everything runs from the dashboard first. The hourly run and live sharing are sw
 off/preview until each piece is confirmed on the live accounts.
 """
 import datetime, json
-from flask import Blueprint, request, jsonify, render_template, Response
-from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact, movein, assistant, newprop, appts, gcal, msgtemplates, rcwalk, stuck, backfill
+from flask import Blueprint, request, jsonify, render_template, Response, redirect
+from . import store, pipeline, rentcheck, rv, slack, mcp, schedule, contact, movein, assistant, newprop, appts, gcal, msgtemplates, rcwalk, stuck, backfill, offers
 
 bp = Blueprint("inspections", __name__, url_prefix="/inspections", template_folder="templates")
 
 META = {"name": "Inspections",
-        "desc": "RentCheck reports: flag alerts to #maintenance, owner/tenant sharing in Rentvine, and the "
-                "activity log.",
+        "desc": "Everything for inspections in one place: today's visits, the due schedule and route planner, "
+                "booking or texting tenants a few time windows to pick from, the calendar, and the RentCheck "
+                "automation.",
         "url": "/inspections/", "group": "Maintenance & Turns", "icon": "\U0001F50E", "ready": True}
 
-SCHEDULE_META = {"name": "Inspection Schedule",
-                 "desc": "Every occupied unit's last and next walkthrough, overdue first. Tenants, pets and "
-                         "occupants per lease, with text and email buttons.",
-                 "url": "/inspections/schedule", "group": "Maintenance & Turns", "icon": "\U0001F4C5",
-                 "ready": True}
-
-APPOINTMENTS_META = {"name": "Inspection Appointments",
-                     "desc": "Book inspection times with tenants: Google Calendar invites for the inspector and "
-                             "tenants, texts, day-before reminders, reschedule, cancel and key entry.",
-                     "url": "/inspections/appointments", "group": "Maintenance & Turns", "icon": "\U0001F5D3",
-                     "ready": True}
+# Old tiles: kept importable, no longer shown on the hub (the Inspections app has Schedule and Calendar tabs).
+SCHEDULE_META = dict(META, name="Inspection Schedule", url="/inspections/schedule")
+APPOINTMENTS_META = dict(META, name="Inspection Appointments", url="/inspections/calendar")
 
 store.init()
 # pipeline.start_scheduler() runs from app.py on the first request in each worker (not here at import).
@@ -44,7 +37,17 @@ def _err(e, code=400):
 
 @bp.route("/")
 def page():
-    return render_template("inspections.html")
+    return render_template("today.html", tab="today")
+
+
+@bp.route("/automation")
+def automation_page():
+    return render_template("inspections.html", tab="automation")
+
+
+@bp.route("/settings")
+def settings_page():
+    return render_template("settings.html", tab="settings")
 
 
 @bp.route("/api/status")
@@ -372,14 +375,20 @@ def _who():
     return (request.get_json(silent=True) or {}).get("author") or "staff"
 
 
+@bp.route("/calendar")
+def calendar_page():
+    return render_template("calendar.html", tab="calendar")
+
+
 @bp.route("/appointments")
-def appointments_page():
-    return render_template("appointments.html")
+def appointments_page():   # old link: the Calendar tab took its place
+    qs = request.query_string.decode()
+    return redirect("/inspections/calendar" + ("?" + qs if qs else ""))
 
 
 @bp.route("/unit-data")
 def unitdata_page():
-    return render_template("unitdata.html")
+    return render_template("unitdata.html", tab="settings")
 
 
 @bp.route("/api/appointments")
@@ -414,9 +423,28 @@ def api_appointment_book():
     try:
         a = appts.book(d.get("lease_id"), d.get("date"), d.get("time"), d.get("staff_id"), d.get("kind") or
                        "Routine maintenance walkthrough", d.get("minutes"), d.get("end_time"), bool(d.get("key_entry")),
-                       d.get("notes") or "", d.get("notify", True) is not False, bool(d.get("force")), _who())
+                       d.get("notes") or "", d.get("notify", True) is not False, bool(d.get("force")), _who(),
+                       pets_ok=bool(d.get("pets_ok")))
         a.pop("token", None)
         return jsonify(a)
+    except Exception as e:
+        return _err(e)
+
+
+@bp.route("/api/appointments/key-entry", methods=["POST"])
+def api_key_entry():
+    """Several homes, one day, key entry. preview=true returns the plan without booking or texting."""
+    d = request.get_json(silent=True) or {}
+    args = dict(lease_ids=d.get("lease_ids") or [], date=d.get("date"), start_time=d.get("start_time") or "09:00",
+                window_hours=d.get("window_hours") or 3, per_window=d.get("per_window") or 4,
+                order=d.get("order") or "route")
+    try:
+        if d.get("preview"):
+            return jsonify({"plan": appts.plan_key_entry(**args), "notice_hours": appts.KEY_NOTICE_HOURS})
+        return jsonify(appts.book_key_entry(staff_id=d.get("staff_id"), kind=d.get("kind") or
+                                            "Routine maintenance walkthrough", notes=d.get("notes") or "",
+                                            notify=d.get("notify", True) is not False,
+                                            pets_ok=bool(d.get("pets_ok")), author=_who(), **args))
     except Exception as e:
         return _err(e)
 
@@ -487,7 +515,145 @@ def visit(token):
         return render_template("visit.html", appt=None), 404
     start, end = appts._dt(a["start"]), appts._dt(a["end"])
     return render_template("visit.html", appt=a, day=appts.fmt_day(start), at=appts.fmt_time(start),
-                           until=appts.fmt_time(end), past=start < appts.now())
+                           until=appts.short_time(end), since=appts.short_time(start), past=start < appts.now())
+
+
+# public: the time-options link in the tenant's text (no hub sign-in; the token is the key)
+@bp.route("/pick/<token>", methods=["GET", "POST"])
+def pick(token):
+    if request.method == "POST":
+        d = request.get_json(silent=True) or request.form
+        try:
+            if d.get("none"):
+                offers.none_work(token, d.get("message") or "")
+                return jsonify({"ok": True})
+            o, a = offers.choose(token, d.get("window") or "")
+            s, e = appts._dt(a["start"]), appts._dt(a["end"])
+            return jsonify({"ok": True, "day": appts.fmt_day(s), "from": appts.short_time(s),
+                            "to": appts.short_time(e)})
+        except Exception as e:
+            return _err(e)
+    o = store.offer(token=token)
+    if not o:
+        return render_template("pick.html", offer=None), 404
+    ws = offers.windows_for(o)
+    ctx = {"offer": o, "windows": ws, "open_windows": any(w["state"] == "open" for w in ws),
+           "pets": offers._pets(o["lease_id"]) if o["status"] in offers.OPEN else False}
+    if o["status"] == "booked" and o.get("appt_id"):
+        a = store.appointment(o["appt_id"])
+        if a:
+            s, e = appts._dt(a["start"]), appts._dt(a["end"])
+            ctx.update(appt=a, booked_day=appts.fmt_day(s), booked_from=appts.short_time(s),
+                       booked_to=appts.short_time(e), visit_link=appts.link(a))
+    return render_template("pick.html", **ctx)
+
+
+# ---------- the app's light data: homes for the scheduler, Today, the red count ----------
+@bp.route("/api/homes")
+def api_homes():
+    data = schedule.load() or {"rows": []}
+    skips = store.schedule_skips()
+    order = {"overdue": 0, "soon": 1, "ok": 2, "done": 3}
+    rows = [r for r in data.get("rows", []) if not schedule.is_skipped(r["address"], skips)]
+    rows.sort(key=lambda r: (order.get(r.get("status"), 9), str(r.get("due") or "")))
+    return jsonify({"homes": [{"lease_id": r["lease_id"], "address": r["address"], "status": r.get("status"),
+                               "due": r.get("due"), "tenants": [t.get("name") for t in r.get("tenants") or []
+                                                                if not t.get("cosigner")],
+                               "pets": bool(r.get("pets"))} for r in rows], "built": data.get("built")})
+
+
+def _today_data():
+    from . import offers as _o
+    today = appts.now().date()
+    data = schedule.load() or {"rows": []}
+    skips = store.schedule_skips()
+    rows = [r for r in data.get("rows", []) if not schedule.is_skipped(r["address"], skips)]
+    booked = appts.upcoming_by_lease()
+    offered = _o.by_lease()
+    counts = {k: sum(1 for r in rows if r.get("status") == k) for k in ("overdue", "soon", "ok", "done")}
+    unplanned = [r for r in rows if r.get("status") in ("overdue", "soon") and r["lease_id"] not in booked
+                 and r["lease_id"] not in offered]
+    ap = store.appointments(start_from=(today - datetime.timedelta(days=1)).isoformat() + "T00:00:00",
+                            start_to=(today + datetime.timedelta(days=8)).isoformat() + "T00:00:00")
+    for a in ap:
+        a["link"] = appts.link(a)
+        a.pop("token", None)
+    requests_ = [a for a in ap if a["status"] in ("reschedule_requested", "cancel_requested")]
+    all_offers = _o.active()
+    attention = [o for o in all_offers if o["status"] in _o.ATTENTION]
+    waiting = [o for o in all_offers if o["status"] == "open"]
+    cal_errors = [a for a in ap if a["status"] == "scheduled" and a.get("calendar_error") and
+                  appts._dt(a["start"]).date() >= today]
+    past_open = [a for a in ap if a["status"] == "scheduled" and appts._dt(a["end"]) < appts.now()]
+    return {"now": appts.now().isoformat(), "counts": counts, "built": data.get("built"),
+            "unplanned": [{"lease_id": r["lease_id"], "address": r["address"], "status": r["status"], "due": r.get("due"),
+                           "last": r.get("last_date") or r.get("last"), "tenants": [t.get("name") for t in r.get("tenants") or []
+                                                                                    if not t.get("cosigner")]}
+                          for r in unplanned],
+            "appointments": ap, "requests": requests_, "attention": attention, "waiting": waiting,
+            "calendar_errors": cal_errors, "past_open": past_open, "staff": store.staff()}
+
+
+@bp.route("/api/today")
+def api_today():
+    return jsonify(_today_data())
+
+
+@bp.route("/api/today/count")
+def api_today_count():
+    try:
+        d = _today_data()
+        n = len(d["requests"]) + len(d["attention"]) + len(d["calendar_errors"]) + len(d["past_open"])
+    except Exception:
+        n = 0
+    return jsonify({"count": n})
+
+
+@bp.route("/api/offers/preview", methods=["POST"])
+def api_offers_preview():
+    d = request.get_json(silent=True) or {}
+    try:
+        wins = offers.parse_windows(d.get("windows") or [])
+    except Exception as e:
+        return _err(e)
+    f = appts.lease_facts(d.get("lease_id"))
+    o = {"id": 0, "token": "your-link", "address": f.get("address") or "", "tenants": f.get("tenants") or [],
+         "windows": wins}
+    ctx = {"first_names": msgtemplates.first_names(o["tenants"]), "address": o["address"], "link": offers.link(o),
+           "options": "; ".join(offers.fmt_window(w) for w in wins)}
+    return jsonify({"text": msgtemplates.render(msgtemplates.get("offer_text"), ctx,
+                                                pets=bool(f.get("pets") or f.get("pet_notes")))})
+
+
+# ---------- time options (staff) ----------
+@bp.route("/api/offers")
+def api_offers():
+    return jsonify({"offers": offers.active(), "cap": offers.CAP})
+
+
+@bp.route("/api/offers/send", methods=["POST"])
+def api_offers_send():
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify(offers.send(d.get("lease_ids") or [], d.get("windows") or [], d.get("staff_id") or "",
+                                   kind=d.get("kind") or "Routine maintenance walkthrough", cap=d.get("cap"),
+                                   notes=d.get("notes") or "", notify=d.get("notify", True) is not False,
+                                   author=d.get("author") or ""))
+    except Exception as e:
+        return _err(e)
+
+
+@bp.route("/api/offers/<int:offer_id>/<action>", methods=["POST"])
+def api_offer_action(offer_id, action):
+    d = request.get_json(silent=True) or {}
+    try:
+        if action == "cancel":
+            return jsonify(offers.summary(offers.cancel(offer_id, d.get("author") or "")))
+        if action == "resend":
+            return jsonify(offers.summary(offers.resend(offer_id, d.get("author") or "")))
+        return _err("Unknown action")
+    except Exception as e:
+        return _err(e)
 
 
 # ---------- Ask Claude ----------
@@ -503,7 +669,7 @@ def api_chat():
 # ---------- inspection schedule ----------
 @bp.route("/schedule")
 def schedule_page():
-    return render_template("schedule.html")
+    return render_template("schedule.html", tab="schedule")
 
 
 @bp.route("/api/schedule")
@@ -526,6 +692,10 @@ def api_schedule():
         data["appointments"] = appts.upcoming_by_lease()
     except Exception:
         data["appointments"] = {}
+    try:
+        data["offers"] = offers.by_lease()
+    except Exception:
+        data["offers"] = {}
     try:
         index = rcwalk.open_inspections()
         for r in rows:
@@ -624,7 +794,7 @@ def api_stuck_send():
 # ---------- message templates ----------
 @bp.route("/templates")
 def templates_page():
-    return render_template("templates.html")
+    return render_template("templates.html", tab="settings")
 
 
 @bp.route("/api/templates", methods=["GET", "POST"])

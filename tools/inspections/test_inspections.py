@@ -634,7 +634,7 @@ class AppointmentTests(unittest.TestCase):
             self.appts.book("94", "2026-12-01", "15:00", "brooks", key_entry=True, end_time="17:00")
         a = self.appts.book("94", "2026-12-04", "09:00", "brooks", key_entry=True, end_time="12:00")
         self.assertEqual(a["end"], "2026-12-04T12:00:00")
-        self.assertIn("between 9:00 AM and 12:00 PM", self.text.call_args[0][1])
+        self.assertIn("between 9 AM and 12 PM", self.text.call_args[0][1])
         self.assertIn("key", self.text.call_args[0][1])
 
     def test_conflicts_and_reschedule_and_cancel(self):
@@ -856,10 +856,25 @@ class AppTests(unittest.TestCase):
         self.assertEqual(c.get("/inspections/api/status").status_code, 200)
         self.assertEqual(c.post("/inspections/mcp/wrong", json={}).status_code, 401)
         self.assertIn(b"Inspections", c.get("/").data)
-        self.assertIn(b"Inspection Schedule", c.get("/").data)
+        home = c.get("/").data
+        self.assertNotIn(b"Inspection Schedule", home)          # one Inspections app now, not three tiles
+        self.assertNotIn(b"Inspection Appointments", home)
+        for path in ("/inspections/calendar", "/inspections/settings", "/inspections/automation",
+                     "/inspections/templates", "/inspections/unit-data"):
+            page = c.get(path)
+            self.assertEqual(page.status_code, 200, path)
+            self.assertIn(b"Schedule visits", page.data, path)    # shared header and scheduling sheet
+        today = c.get("/inspections/")
+        self.assertIn(b'class="on" data-tab="today"', today.data)
+        moved = c.get("/inspections/appointments?appt=5")
+        self.assertEqual(moved.status_code, 302)
+        self.assertTrue(moved.headers["Location"].endswith("/inspections/calendar?appt=5"))
+        for api in ("today", "today/count", "homes", "offers"):
+            self.assertEqual(c.get("/inspections/api/" + api).status_code, 200, api)
+        self.assertIn("count", c.get("/inspections/api/today/count").get_json())
         self.assertEqual(c.get("/inspections/schedule").status_code, 200)
         self.assertIn(b"Ask Claude", c.get("/inspections/schedule").data)
-        self.assertIn(b"Move-in inspections", c.get("/inspections/").data)
+        self.assertIn(b"Move-in inspections", c.get("/inspections/automation").data)
         self.assertEqual(c.get("/inspections/api/schedule").status_code, 200)
         r = c.post("/inspections/api/notes", json={"lease_id": "94", "address": "1904 Hardie St",
                                                    "kind": "unauthorized_pet", "text": "Cat in back bedroom"})

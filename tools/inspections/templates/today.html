@@ -1,0 +1,175 @@
+{% extends "_insp_shell.html" %}
+{% block title %}Today{% endblock %}
+{% block style %}
+  .hello{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+  .hello h1{font-size:26px;margin:0;letter-spacing:-.02em}
+  .hello .date{color:var(--muted);font-weight:600;font-size:14px;margin-top:3px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}
+  .stat{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;box-shadow:var(--shadow);text-decoration:none;color:inherit;display:block}
+  .stat:hover{border-color:#d9c9ad}
+  .stat .n{font-size:26px;font-weight:800;letter-spacing:-.02em;line-height:1.1}
+  .stat .l{font-size:12.5px;color:var(--muted);font-weight:600;margin-top:2px}
+  .stat.red .n{color:var(--red)} .stat.amber .n{color:var(--amber)} .stat.blue .n{color:var(--blue)} .stat.green .n{color:var(--green)}
+  .cols{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;align-items:start}
+  .item{display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-top:1px solid var(--line2)}
+  .item:first-of-type{border-top:0;padding-top:2px}
+  .item .ic{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex:0 0 auto;font-size:16px}
+  .ic.red{background:var(--red-l)} .ic.amber{background:var(--amber-l)} .ic.blue{background:var(--blue-l)} .ic.gold{background:var(--gold-l)}
+  .item .body{flex:1;min-width:0}
+  .item .ttl{font-weight:700;font-size:14px}
+  .item .sub2{color:var(--muted);font-size:13px;margin-top:2px;line-height:1.45}
+  .item .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .visit{display:grid;grid-template-columns:78px 1fr;gap:12px;padding:11px 0;border-top:1px solid var(--line2)}
+  .visit:first-of-type{border-top:0;padding-top:2px}
+  .visit .tm{font-weight:800;font-size:14px;line-height:1.3}
+  .visit .tm small{display:block;color:var(--muted);font-weight:600;font-size:11.5px}
+  .visit .addr{font-weight:700}
+  .visit .ppl{font-size:13px;color:var(--muted);margin-top:2px;line-height:1.5}
+  .visit .links{display:flex;gap:12px;font-size:13px;margin-top:6px;font-weight:600}
+  .daylabel{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:14px 0 4px}
+  .daylabel:first-child{margin-top:0}
+  .pick{display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line2);font-size:13.5px;cursor:pointer}
+  .pick:first-of-type{border-top:0}
+  .pick input{width:18px;height:18px;accent-color:var(--gold)}
+  .pick .a{font-weight:700;flex:1;min-width:0}
+  .pick .a small{display:block;font-weight:500;color:var(--muted)}
+  .stickbar{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}
+  .allgood{display:flex;gap:10px;align-items:center;color:var(--green);font-weight:700;font-size:14px}
+  @media (max-width:980px){ .cols{grid-template-columns:1fr} }
+  @media (max-width:820px){ .stats{grid-template-columns:repeat(2,1fr)} .hello h1{font-size:22px} }
+{% endblock %}
+{% block content %}
+<div class="hello">
+  <div><h1 id="hi">Today</h1><div class="date" id="date"></div></div>
+</div>
+
+<div class="stats">
+  <a class="stat red" href="/inspections/schedule?f=overdue"><div class="n" id="sOver">–</div><div class="l">Overdue</div></a>
+  <a class="stat amber" href="/inspections/schedule?f=soon"><div class="n" id="sSoon">–</div><div class="l">Due soon</div></a>
+  <a class="stat green" href="/inspections/calendar"><div class="n" id="sWeek">–</div><div class="l">Booked, next 7 days</div></a>
+  <a class="stat blue" href="/inspections/calendar"><div class="n" id="sWait">–</div><div class="l">Waiting on a tenant's pick</div></a>
+</div>
+
+<div class="cols">
+  <div>
+    <div class="card"><h2>Needs you <span class="count" id="needN" hidden></span></h2><div id="need"><p class="empty">Loading…</p></div></div>
+    <div class="card"><h2>Not scheduled yet <span class="count" id="unN" hidden></span></h2>
+      <p class="muted" style="margin:-4px 0 8px;font-size:13px">Overdue or due soon, with no visit booked and no time options out. Tick a few and send them times to pick from.</p>
+      <div id="un"></div>
+      <div class="stickbar"><button class="btn" id="sendPicked" disabled>Send time options</button><button class="btn sec" id="pickAll">Select all overdue</button><a class="btn ghost" href="/inspections/schedule">Full schedule ›</a></div>
+    </div>
+  </div>
+  <div>
+    <div class="card"><h2>Visits</h2><div id="visits"><p class="empty">Loading…</p></div></div>
+    <div class="card" id="waitCard" hidden><h2>Waiting on a pick <span class="count" id="waitN"></span></h2><div id="wait"></div></div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+async function api(path, body){
+  const r = await fetch("/inspections/api/" + path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const d = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error || ("Error " + r.status));
+  return d;
+}
+const dt = s => new Date(s);
+const iso = d => d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
+const ftime = d => d.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}).replace(":00", "");
+const fd = s => { if(!s) return ""; const [y,m,d] = s.slice(0,10).split("-"); return `${+m}/${+d}`; };
+const ago = s => { const h = Math.round((Date.now() - new Date(s)) / 36e5); return h < 1 ? "just now" : h < 24 ? h + " hr ago" : Math.round(h / 24) + " day" + (Math.round(h/24) === 1 ? "" : "s") + " ago"; };
+const maps = a => "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(a + ", NC");
+let T = null; const PICKED = new Set();
+const staffName = id => (T.staff || []).find(s => s.id === id)?.name || id || "";
+function picked(){ return [...PICKED]; }
+
+function hello(){
+  const h = new Date().getHours();
+  $("#hi").textContent = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+  $("#date").textContent = new Date().toLocaleDateString([], {weekday:"long", month:"long", day:"numeric"});
+}
+
+function needItems(){
+  const out = [];
+  T.requests.forEach(a => out.push({ic: "red", e: "↺", t: `${a.address}: tenant ${a.status === "cancel_requested" ? "asked to cancel" : "asked for a new time"}`,
+    s: `Booked ${dt(a.start).toLocaleDateString([], {weekday:"short", month:"short", day:"numeric"})} ${ftime(dt(a.start))}${a.tenant_request && a.tenant_request.message ? ` · “${esc(a.tenant_request.message)}”` : ""}`,
+    acts: `<a class="btn sm" href="/inspections/calendar?appt=${a.id}">Handle it</a>`}));
+  T.attention.forEach(o => out.push({ic: o.status === "none_work" ? "red" : "amber", e: o.status === "none_work" ? "✕" : "…",
+    t: `${o.address}: ${o.status === "none_work" ? "none of the times work" : "no pick in 2 days"}`,
+    s: (o.tenant_message ? `“${esc(o.tenant_message)}” · ` : "") + esc((o.tenants || []).map(t => t.name + (t.phone ? " " + t.phone : "")).join(", ")),
+    acts: `<button class="btn sm" data-new="${esc(o.lease_id)}">Send new times</button><button class="btn sec sm" data-book="${esc(o.lease_id)}">Book a set time</button>${(o.tenants||[])[0] && o.tenants[0].phone ? `<a class="btn ghost sm" href="tel:${esc(o.tenants[0].phone)}">Call</a>` : ""}`}));
+  T.past_open.forEach(a => out.push({ic: "gold", e: "✓", t: `${a.address}: how did it go?`, s: `Visit was ${dt(a.start).toLocaleDateString([], {weekday:"short", month:"short", day:"numeric"})} ${ftime(dt(a.start))} with ${esc(staffName(a.staff_id))}`,
+    acts: `<button class="btn sm" data-done="${a.id}">Done</button><button class="btn sec sm" data-noshow="${a.id}">No-show</button>`}));
+  if(T.calendar_errors.length){
+    const n = T.calendar_errors.length, a = T.calendar_errors[0];
+    out.push({ic: "amber", e: "!", t: n === 1 ? `${a.address}: no calendar invite` : `${n} upcoming visits have no calendar invite`,
+      s: esc(a.calendar_error || "") + (n > 1 ? " · " + esc(T.calendar_errors.map(x => x.address).join(", ")) : ""),
+      acts: `<a class="btn sec sm" href="/inspections/calendar${n === 1 ? "?appt=" + a.id : ""}">Open the calendar</a>`});
+  }
+  return out;
+}
+
+function render(){
+  $("#sOver").textContent = T.counts.overdue || 0; $("#sSoon").textContent = T.counts.soon || 0;
+  const now = new Date(), wk = new Date(); wk.setDate(wk.getDate() + 7);
+  const live = T.appointments.filter(a => ["scheduled","reschedule_requested","cancel_requested"].includes(a.status));
+  $("#sWeek").textContent = live.filter(a => dt(a.end) >= now && dt(a.start) < wk).length;
+  $("#sWait").textContent = T.waiting.length + T.attention.length;
+
+  const need = needItems();
+  $("#needN").hidden = !need.length; $("#needN").textContent = need.length;
+  $("#need").innerHTML = need.length ? need.map(i => `<div class="item"><div class="ic ${i.ic}">${i.e}</div><div class="body"><div class="ttl">${esc(i.t)}</div><div class="sub2">${i.s}</div><div class="acts">${i.acts}</div></div></div>`).join("")
+    : `<div class="allgood"><span class="ic" style="background:var(--green-l);width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center">✓</span>Nothing waiting on you.</div>`;
+
+  // visits today and tomorrow (plus the rest of the week, collapsed into a count)
+  const today = iso(now), tmr = new Date(); tmr.setDate(tmr.getDate() + 1);
+  const groups = [["Today", today], ["Tomorrow", iso(tmr)]];
+  let vh = "";
+  groups.forEach(([label, k]) => {
+    const list = live.filter(a => iso(dt(a.start)) === k).sort((a, b) => a.start.localeCompare(b.start));
+    vh += `<div class="daylabel">${label}</div>` + (list.length ? list.map(a => {
+      const tenants = (a.tenants || []).map(t => esc(t.name.split(" ")[0]) + (t.phone ? ` <a href="tel:${esc(t.phone)}">${esc(t.phone)}</a>` : "")).join(" · ");
+      return `<div class="visit"><div class="tm">${ftime(dt(a.start))}${a.key_entry || a.window ? `<small>to ${ftime(dt(a.end))}</small>` : ""}</div>
+        <div><div class="addr">${esc(a.address)}</div><div class="ppl">${esc(staffName(a.staff_id))}${a.key_entry ? " · key entry" : ""}${a.window ? " · tenant's window" : ""}${tenants ? "<br>" + tenants : ""}</div>
+        <div class="links"><a href="${maps(a.address)}" target="_blank" rel="noopener">Directions</a><a href="/inspections/calendar?appt=${a.id}">Details</a></div></div></div>`;
+    }).join("") : `<p class="empty" style="margin:2px 0 6px">Nothing booked.</p>`);
+  });
+  const later = live.filter(a => iso(dt(a.start)) > iso(tmr) && dt(a.start) < wk).length;
+  if(later) vh += `<p style="margin:12px 0 0;font-size:13.5px"><a href="/inspections/calendar">${later} more this week ›</a></p>`;
+  $("#visits").innerHTML = vh;
+
+  $("#waitCard").hidden = !T.waiting.length; $("#waitN").textContent = T.waiting.length;
+  $("#wait").innerHTML = T.waiting.map(o => `<div class="item"><div class="ic blue">⏱</div><div class="body"><div class="ttl">${esc(o.address)}</div><div class="sub2">${o.sent_at ? "Sent " + ago(o.sent_at) : "Not texted yet"} · ${o.open_windows} window${o.open_windows === 1 ? "" : "s"} still open${o.reminder_at ? " · reminded" : ""}</div></div></div>`).join("");
+
+  $("#unN").hidden = !T.unplanned.length; $("#unN").textContent = T.unplanned.length;
+  const show = T.unplanned.slice(0, 12);
+  $("#un").innerHTML = show.length ? show.map(r => `<label class="pick"><input type="checkbox" data-l="${esc(r.lease_id)}" ${PICKED.has(r.lease_id) ? "checked" : ""}>
+      <span class="a">${esc(r.address)}<small>${esc((r.tenants || []).join(", ") || "No tenants listed")}</small></span>
+      ${r.status === "overdue" ? `<span class="pill red">Overdue${r.due ? " " + fd(r.due) : ""}</span>` : `<span class="pill amber">Due ${fd(r.due)}</span>`}</label>`).join("")
+      + (T.unplanned.length > show.length ? `<p class="muted" style="font-size:13px;margin:8px 0 0">${T.unplanned.length - show.length} more on the <a href="/inspections/schedule">Schedule</a>.</p>` : "")
+    : `<div class="allgood">Every overdue or due-soon home has a visit or time options out.</div>`;
+  document.querySelectorAll("#un input").forEach(cb => cb.onchange = () => { cb.checked ? PICKED.add(cb.dataset.l) : PICKED.delete(cb.dataset.l); syncPick(); });
+  syncPick(); wire();
+}
+function syncPick(){ $("#sendPicked").disabled = !PICKED.size; $("#sendPicked").textContent = PICKED.size ? `Send time options to ${PICKED.size}` : "Send time options"; }
+function wire(){
+  document.querySelectorAll("[data-new]").forEach(b => b.onclick = () => SV.open({leases: [b.dataset.new]}));
+  document.querySelectorAll("[data-book]").forEach(b => b.onclick = () => SV.open({leases: [b.dataset.book], mode: "book"}));
+  document.querySelectorAll("[data-done]").forEach(b => b.onclick = () => setStatus(b.dataset.done, "completed"));
+  document.querySelectorAll("[data-noshow]").forEach(b => b.onclick = () => setStatus(b.dataset.noshow, "no_show"));
+}
+async function setStatus(id, status){ try{ await api(`appointments/${id}/status`, {status}); load(); }catch(e){ alert(e.message); } }
+$("#sendPicked").onclick = () => SV.open({leases: picked()});
+$("#pickAll").onclick = () => { T.unplanned.filter(r => r.status === "overdue").forEach(r => PICKED.add(r.lease_id)); render(); };
+
+async function load(){
+  try{ T = await api("today"); render(); }
+  catch(e){ $("#need").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+window.SV_after = () => { PICKED.clear(); load(); };
+window.SV_defaults = () => ({leases: picked()}); window.acRefresh = load;
+hello(); load();
+setInterval(load, 5 * 60 * 1000);
+</script>
+{% endblock %}

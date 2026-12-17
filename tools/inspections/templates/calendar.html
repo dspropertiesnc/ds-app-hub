@@ -1,0 +1,233 @@
+{% extends "_insp_shell.html" %}
+{% block title %}Calendar{% endblock %}
+{% block style %}
+  .conn{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .dot{width:8px;height:8px;border-radius:50%;background:#bbb;display:inline-block}.dot.ok{background:var(--green)}.dot.bad{background:var(--red)}
+  .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
+  .toolbar .range{font-weight:700;font-size:15px;min-width:150px;text-align:center}
+  .day{margin-top:18px}
+  .day h3{font-size:12.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:0 0 8px;display:flex;gap:8px;align-items:center}
+  .day h3 .today{background:var(--gold);color:#fff;border-radius:999px;padding:1px 8px;font-size:11px;letter-spacing:0}
+  .ap{display:grid;grid-template-columns:118px 1fr auto;gap:14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fff;margin-bottom:8px;align-items:start;border-left:4px solid var(--gold)}
+  .ap.key{border-left-color:var(--amber)} .ap.win{border-left-color:var(--blue)} .ap.req{border-left-color:var(--red);background:#fffafa}
+  .ap.dim{opacity:.6;border-left-color:#ccc}
+  .ap.hl{box-shadow:0 0 0 3px rgba(167,129,71,.35)}
+  .ap .t{font-weight:800;font-size:15px;line-height:1.25}
+  .ap .t small{display:block;font-weight:600;color:var(--muted);font-size:12px;margin-top:2px}
+  .ap .addr{font-weight:700;font-size:14.5px}
+  .ap .meta{color:var(--muted);font-size:13px;margin-top:2px}
+  .ap .ppl{font-size:13px;margin-top:6px;line-height:1.5}
+  .ap .lnk{font-size:12.5px;margin-top:6px;color:var(--muted)}
+  .ap .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:260px}
+  .edit{grid-column:1/-1;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px}
+  .edit .row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+  .offer{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px;background:#fff}
+  .offer .top{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .offer .wins{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .offer .w{font-size:12.5px;border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:var(--bg)}
+  .offer .w.full,.offer .w.past{text-decoration:line-through;color:var(--muted)}
+  .offer .w.yours{background:var(--green-l);border-color:#bfe0cb;color:var(--green);font-weight:700}
+  .offer .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .offer .say{background:var(--amber-l);border-radius:8px;padding:6px 9px;font-size:13px;margin-top:8px}
+  @media (max-width:820px){
+    .ap{grid-template-columns:1fr;gap:6px}
+    .ap .acts{justify-content:flex-start;max-width:none}
+    .ap .t{display:flex;gap:8px;align-items:baseline}.ap .t small{display:inline;margin:0}
+  }
+{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <div><h1>Calendar</h1><p class="sub" style="margin:0">Every booked visit, and the homes we've texted time options to. Tenants get a text when you book, move or cancel, and a reminder the day before.</p></div>
+  <span class="sp"></span>
+  <div class="conn" id="conn"></div>
+</div>
+<div class="muted" id="connHelp" style="font-size:13px;margin:-6px 0 12px"></div>
+
+<div class="card" id="reqCard" hidden>
+  <h2>Tenants asking for a change <span class="count" id="reqN"></span></h2>
+  <div id="reqs"></div>
+</div>
+
+<div class="card">
+  <div class="toolbar">
+    <button class="sec" id="prevWk" aria-label="Previous week">‹</button>
+    <span class="range" id="range"></span>
+    <button class="sec" id="nextWk" aria-label="Next week">›</button>
+    <button class="sec" id="todayBtn">Today</button>
+    <span style="flex:1"></span>
+    <select id="fStaff"><option value="">Everyone</option></select>
+    <label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="showDone"> Show done and cancelled</label>
+  </div>
+  <div id="agenda"><p class="muted">Loading…</p></div>
+</div>
+
+<div class="card" id="offCard" hidden>
+  <h2>Waiting on tenants to pick a time <span class="count" id="offN"></span></h2>
+  <div id="offers"></div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const Q = new URLSearchParams(location.search);
+let D = null, OFFERS = [], weekStart = null, editing = null, HL = Q.get("appt");
+async function api(path, body){
+  const r = await fetch("/inspections/api/" + path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const d = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error || ("Error " + r.status));
+  return d;
+}
+const dt = s => new Date(s);
+const fday = d => d.toLocaleDateString([], {weekday:"long", month:"short", day:"numeric"});
+const ftime = d => d.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}).replace(":00", "");
+const iso = d => d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
+const ago = s => { const h = Math.round((Date.now() - new Date(s)) / 36e5); return h < 1 ? "just now" : h < 24 ? h + " hr ago" : Math.round(h / 24) + " day" + (Math.round(h/24) === 1 ? "" : "s") + " ago"; };
+const staffName = id => ((D && D.staff) || []).find(s => s.id === id)?.name || id || "Unassigned";
+const ST = {reschedule_requested: '<span class="pill red">Tenant asked for a new time</span>', cancel_requested: '<span class="pill red">Tenant asked to cancel</span>', completed: '<span class="pill green">Done</span>', no_show: '<span class="pill red">No-show</span>', cancelled: '<span class="pill">Cancelled</span>'};
+const OPEN = ["scheduled","reschedule_requested","cancel_requested"];
+function day0(d){ const x = new Date(d); x.setHours(0,0,0,0); return x; }
+
+async function load(){
+  const from = new Date(weekStart); from.setDate(from.getDate()-1);
+  const to = new Date(weekStart); to.setDate(to.getDate()+13);
+  const [d, o] = await Promise.all([api(`appointments?from=${iso(from)}&to=${iso(to)}`), api("offers").catch(() => ({offers: []}))]);
+  D = d; OFFERS = o.offers || [];
+  if($("#fStaff").options.length < 2) $("#fStaff").innerHTML = `<option value="">Everyone</option>` + D.staff.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
+  renderConn(); renderReqs(); renderOffers(); renderAgenda();
+}
+
+function renderConn(){
+  const c = D.calendar;
+  $("#conn").innerHTML = `<span class="pill"><span class="dot ${c.connected?"ok":"bad"}"></span>${c.connected ? "Google Calendar" : "Calendar not connected"}</span>`
+    + `<span class="pill"><span class="dot ${D.can_text?"ok":"bad"}"></span>${D.can_text ? "Texts on" : "Texting off"}</span>`
+    + (c.connected ? `<button class="btn ghost sm" id="calCheck">Check</button>` : "");
+  $("#connHelp").innerHTML = c.connected ? "" : esc(c.problem) + " Bookings still save and text the tenants; calendar invites start once it's connected.";
+  if($("#calCheck")) $("#calCheck").onclick = async () => { try{ const r = await api("calendar/check", {}); $("#connHelp").innerHTML = `<span class="ok">Connected to "${esc(r.calendar)}" as ${esc(r.user)}.</span>`; }catch(e){ $("#connHelp").innerHTML = `<span class="err">${esc(e.message)}</span>`; } };
+}
+
+function whenText(a){
+  const s = dt(a.start), e = dt(a.end);
+  if(a.key_entry || a.window) return `${ftime(s)} to ${ftime(e)}<small>${a.window ? "tenant's window" : "key entry window"}</small>`;
+  return `${ftime(s)}<small>${Math.round((e-s)/60000)} min</small>`;
+}
+
+function apRow(a){
+  const s = dt(a.start);
+  const tenants = (a.tenants||[]).map(t => `${esc(t.name)}${t.phone ? ` · <a href="tel:${esc(t.phone)}">${esc(t.phone)}</a>` : ""}`).join("<br>") || '<span class="muted">No tenants listed</span>';
+  const open = OPEN.includes(a.status);
+  const req = a.tenant_request ? `<div class="say" style="background:var(--red-l);border-radius:8px;padding:6px 9px;font-size:13px;margin-top:6px"><b>Tenant:</b> ${esc(a.tenant_request.message || "(no message)")}</div>` : "";
+  const cal = a.gcal_event_id ? `<a href="${esc(a.gcal_link)}" target="_blank">Calendar</a>` : (a.calendar_error ? `<span class="err" title="${esc(a.calendar_error)}">No calendar invite</span>` : "");
+  const cls = ["ap", a.key_entry ? "key" : "", a.window ? "win" : "", a.status.endsWith("_requested") ? "req" : "", open ? "" : "dim", String(a.id) === HL ? "hl" : ""].join(" ");
+  return `<div class="${cls}" id="ap${a.id}">
+    <div class="t">${whenText(a)}</div>
+    <div><div class="addr">${esc(a.address)}</div>
+      <div class="meta">${esc(a.kind)} · ${esc(staffName(a.staff_id))} ${a.key_entry ? '<span class="pill amber">Key entry</span>' : ""}${a.window ? ' <span class="pill blue">Tenant picked</span>' : ""} ${ST[a.status]||""}</div>
+      <div class="ppl">${tenants}</div>${req}${a.notes ? `<div class="meta">${esc(a.notes)}</div>` : ""}
+      <div class="lnk">${cal}${cal ? " · " : ""}<a href="#" data-copy="${esc(a.link)}">Copy tenant link</a>${a.reminder_sent && a.reminder_sent !== "no phone" ? " · reminder sent" : ""}</div></div>
+    <div class="acts">${open ? `<button class="btn sec sm" data-move="${a.id}">Move</button><button class="btn danger sm" data-cancel="${a.id}">Cancel</button>` : ""}
+      ${open && a.status !== "scheduled" ? `<button class="btn sec sm" data-keep="${a.id}">Keep this time</button>` : ""}
+      ${open && s < new Date() ? `<button class="btn sm" data-done="${a.id}">Done</button><button class="btn sec sm" data-noshow="${a.id}">No-show</button>` : ""}</div>
+    ${editing && editing.id === a.id ? editBox(a) : ""}
+  </div>`;
+}
+
+function editBox(a){
+  const s = dt(a.start), e = dt(a.end), hm = d => String(d.getHours()).padStart(2,"0") + ":" + String(d.getMinutes()).padStart(2,"0");
+  if(editing.mode === "cancel") return `<div class="edit"><div class="row"><input type="text" id="cxReason" placeholder="Reason (for the log)" style="flex:1;min-width:200px"><label style="display:flex;gap:6px;font-size:13px"><input type="checkbox" id="cxNotify" checked> Text the tenants</label><button class="btn danger sm" id="cxGo">Cancel the visit</button><button class="btn ghost sm" id="edClose">Back</button></div><div class="muted" id="edMsg" style="font-size:13px;margin-top:6px"></div></div>`;
+  const ranged = a.key_entry || a.window;
+  return `<div class="edit"><div class="row">
+    <label class="f">Day<input type="date" id="mDate" value="${iso(s)}"></label>
+    <label class="f">${ranged ? "From" : "Start"}<input type="time" id="mTime" step="900" value="${hm(s)}"></label>
+    ${ranged ? `<label class="f">To<input type="time" id="mEnd" step="900" value="${hm(e)}"></label>` : `<label class="f">Minutes<input type="number" id="mLen" min="15" step="15" style="width:90px" value="${Math.round((e-s)/60000)}"></label>`}
+    <label class="f">Inspector<select id="mStaff">${D.staff.map(x => `<option value="${esc(x.id)}" ${x.id===a.staff_id?"selected":""}>${esc(x.name)}</option>`).join("")}</select></label>
+    <label style="display:flex;gap:6px;font-size:13px;align-self:center"><input type="checkbox" id="mNotify" checked> Text the tenants</label>
+    <button class="btn sm" id="mGo">Move it</button><button class="btn ghost sm" id="edClose">Back</button></div><div class="muted" id="edMsg" style="font-size:13px;margin-top:6px"></div></div>`;
+}
+
+function renderAgenda(){
+  const end = new Date(weekStart); end.setDate(end.getDate()+7);
+  const today = day0(new Date());
+  $("#range").textContent = weekStart.getTime() === today.getTime() ? "Next 7 days" : `${weekStart.toLocaleDateString([], {month:"short", day:"numeric"})} to ${new Date(end - 864e5).toLocaleDateString([], {month:"short", day:"numeric"})}`;
+  const f = $("#fStaff").value, showDone = $("#showDone").checked;
+  const rows = (D.appointments||[]).filter(a => dt(a.start) >= weekStart && dt(a.start) < end && (!f || a.staff_id === f) && (showDone || OPEN.includes(a.status)));
+  const byDay = {};
+  rows.forEach(a => (byDay[iso(dt(a.start))] = byDay[iso(dt(a.start))] || []).push(a));
+  const days = Object.keys(byDay).sort();
+  $("#agenda").innerHTML = days.length ? days.map(k => `<div class="day"><h3>${fday(dt(k + "T12:00"))}${k === iso(today) ? '<span class="today">Today</span>' : ""}<span style="font-weight:600;letter-spacing:0;text-transform:none">· ${byDay[k].length} visit${byDay[k].length === 1 ? "" : "s"}</span></h3>${byDay[k].map(apRow).join("")}</div>`).join("")
+    : `<p class="empty">Nothing booked in these 7 days. <a href="#" onclick="SV.open();return false">Schedule visits</a></p>`;
+  wireAgenda();
+  if(HL && $("#ap" + HL)){ $("#ap" + HL).scrollIntoView({block:"center"}); HL = null; }
+}
+
+function renderReqs(){
+  const req = (D.appointments||[]).filter(a => a.status === "reschedule_requested" || a.status === "cancel_requested");
+  $("#reqCard").hidden = !req.length; $("#reqN").textContent = req.length;
+  $("#reqs").innerHTML = req.map(a => `<p style="margin:6px 0"><b>${esc(a.address)}</b> · ${fday(dt(a.start))} ${ftime(dt(a.start))} · ${a.status === "cancel_requested" ? "asked to cancel" : "asked for a new time"}${a.tenant_request && a.tenant_request.message ? `: “${esc(a.tenant_request.message)}”` : ""} <a href="#" data-goto="${a.id}">Handle it</a></p>`).join("");
+  document.querySelectorAll("[data-goto]").forEach(x => x.onclick = ev => { ev.preventDefault(); const a = D.appointments.find(y => y.id == x.dataset.goto); weekStart = day0(dt(a.start)); HL = String(a.id); editing = {id: a.id, mode: "move"}; renderAgenda(); });
+}
+
+const OSTATE = {open: '<span class="pill blue">Waiting for a pick</span>', no_response: '<span class="pill amber">No pick in 2 days</span>', none_work: '<span class="pill red">None of the times work</span>', expired: '<span class="pill">All windows passed</span>'};
+function offerCard(o){
+  return `<div class="offer" id="of${o.id}"><div class="top"><b>${esc(o.address)}</b> ${OSTATE[o.status] || ""} <span class="muted" style="font-size:12.5px">${o.sent_at ? "sent " + ago(o.sent_at) : "not texted (no phone)"}${o.reminder_at ? " · reminded" : ""} · ${esc(staffName(o.staff_id))}</span></div>
+    <div class="ppl" style="font-size:13px;margin-top:4px">${(o.tenants||[]).map(t => `${esc(t.name)}${t.phone ? ` · <a href="tel:${esc(t.phone)}">${esc(t.phone)}</a>` : ""}`).join("<br>")}</div>
+    ${o.tenant_message ? `<div class="say"><b>Tenant:</b> ${esc(o.tenant_message)}</div>` : ""}
+    <div class="wins">${o.windows.map(w => `<span class="w ${w.state}">${esc(w.label)}${w.state === "full" ? " · full" : w.state === "past" ? " · passed" : ""}</span>`).join("")}</div>
+    <div class="acts"><button class="btn sec sm" data-resend="${o.id}">Text again</button><button class="btn sec sm" data-book="${esc(o.lease_id)}">Book a set time</button><button class="btn sec sm" data-new="${esc(o.lease_id)}">Send new times</button><a href="#" class="btn ghost sm" data-copy="${esc(o.link)}">Copy their link</a><button class="btn danger sm" data-ocancel="${o.id}">Withdraw</button></div>
+    <div class="muted" id="om${o.id}" style="font-size:13px;margin-top:6px"></div></div>`;
+}
+function renderOffers(){
+  const list = OFFERS.filter(o => ["open","no_response","none_work"].includes(o.status));
+  list.sort((a, b) => ({none_work: 0, no_response: 1, open: 2}[a.status] - {none_work: 0, no_response: 1, open: 2}[b.status]));
+  $("#offCard").hidden = !list.length; $("#offN").textContent = list.length;
+  $("#offers").innerHTML = list.map(offerCard).join("");
+  document.querySelectorAll("[data-resend]").forEach(b => b.onclick = async () => { b.disabled = true; try{ const r = await api(`offers/${b.dataset.resend}/resend`, {}); $("#om" + b.dataset.resend).innerHTML = `<span class="ok">${esc(r.text || "Texted again.")}</span>`; }catch(e){ $("#om" + b.dataset.resend).innerHTML = `<span class="err">${esc(e.message)}</span>`; b.disabled = false; } });
+  document.querySelectorAll("[data-ocancel]").forEach(b => b.onclick = async () => {
+    if(b.dataset.armed !== "1"){ b.dataset.armed = "1"; b.textContent = "Tap again to withdraw"; return; }
+    try{ await api(`offers/${b.dataset.ocancel}/cancel`, {}); load(); }catch(e){ $("#om" + b.dataset.ocancel).innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  });
+  document.querySelectorAll("[data-book]").forEach(b => b.onclick = () => SV.open({leases: [b.dataset.book], mode: "book"}));
+  document.querySelectorAll("[data-new]").forEach(b => b.onclick = () => SV.open({leases: [b.dataset.new]}));
+  document.querySelectorAll("#offers [data-copy]").forEach(x => x.onclick = ev => { ev.preventDefault(); navigator.clipboard.writeText(x.dataset.copy); x.textContent = "Copied"; });
+}
+
+function wireAgenda(){
+  document.querySelectorAll("[data-move]").forEach(b => b.onclick = () => { editing = {id: +b.dataset.move, mode: "move"}; renderAgenda(); });
+  document.querySelectorAll("[data-cancel]").forEach(b => b.onclick = () => { editing = {id: +b.dataset.cancel, mode: "cancel"}; renderAgenda(); });
+  document.querySelectorAll("[data-keep]").forEach(b => b.onclick = () => act(`appointments/${b.dataset.keep}/status`, {status: "scheduled"}));
+  document.querySelectorAll("[data-done]").forEach(b => b.onclick = () => act(`appointments/${b.dataset.done}/status`, {status: "completed"}));
+  document.querySelectorAll("[data-noshow]").forEach(b => b.onclick = () => act(`appointments/${b.dataset.noshow}/status`, {status: "no_show"}));
+  document.querySelectorAll("#agenda [data-copy]").forEach(x => x.onclick = ev => { ev.preventDefault(); navigator.clipboard.writeText(x.dataset.copy); x.textContent = "Copied"; });
+  if($("#edClose")) $("#edClose").onclick = () => { editing = null; renderAgenda(); };
+  if($("#mGo")) $("#mGo").onclick = async () => {
+    const body = {date: $("#mDate").value, time: $("#mTime").value, staff_id: $("#mStaff").value, notify: $("#mNotify").checked};
+    if($("#mEnd")) body.end_time = $("#mEnd").value; else body.minutes = +$("#mLen").value;
+    await editAct(`appointments/${editing.id}/reschedule`, body);
+  };
+  if($("#cxGo")) $("#cxGo").onclick = async () => {
+    if($("#cxGo").dataset.armed !== "1"){ $("#cxGo").dataset.armed = "1"; $("#cxGo").textContent = "Tap again to cancel it"; return; }
+    await editAct(`appointments/${editing.id}/cancel`, {reason: $("#cxReason").value, notify: $("#cxNotify").checked});
+  };
+}
+async function editAct(path, body, force){
+  $("#edMsg").textContent = "Saving…";
+  try{ await api(path, Object.assign({}, body, force ? {force: true} : {})); editing = null; await load(); }
+  catch(e){
+    if(/Book anyway/.test(e.message)){ $("#edMsg").innerHTML = `<span class="err">${esc(e.message)}</span> <button class="btn sec sm" id="force">Do it anyway</button>`; $("#force").onclick = () => editAct(path, body, true); }
+    else $("#edMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`;
+  }
+}
+async function act(path, body){ try{ await api(path, body); await load(); }catch(e){ alert(e.message); } }
+
+$("#prevWk").onclick = () => { weekStart.setDate(weekStart.getDate()-7); editing = null; load(); };
+$("#nextWk").onclick = () => { weekStart.setDate(weekStart.getDate()+7); editing = null; load(); };
+$("#todayBtn").onclick = () => { weekStart = day0(new Date()); editing = null; load(); };
+$("#fStaff").onchange = renderAgenda; $("#showDone").onchange = renderAgenda;
+weekStart = day0(new Date());
+window.SV_after = load; window.acRefresh = load;
+(async () => {
+  if(HL){ try{ const all = await api("appointments?from=2020-01-01&to=2100-01-01"); const a = all.appointments.find(x => String(x.id) === HL); if(a) weekStart = day0(dt(a.start)); }catch(e){} }
+  await load();
+  if(Q.get("lease")) SV.open({leases: [Q.get("lease")], mode: Q.get("mode") || "book"});
+})();
+</script>
+{% endblock %}

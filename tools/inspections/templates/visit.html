@@ -45,7 +45,7 @@
       <p class="muted">This visit has passed. Questions? Call or text (336) 810-1822.</p>
     {% else %}
       <div class="when">{{ day }}</div>
-      <div style="font-size:18px">{% if appt.key_entry %}between {{ at }} and {{ until }}{% else %}at {{ at }}{% endif %}</div>
+      <div style="font-size:18px">{% if appt.key_entry or appt.window %}between {{ since }} and {{ until }}{% else %}at {{ at }}{% endif %}</div>
       {% if appt.key_entry %}
         <div class="key">If you're not home, our inspector will let themselves in with a key and lock up when they're done.</div>
       {% endif %}

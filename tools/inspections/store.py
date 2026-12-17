@@ -73,6 +73,18 @@ def init():
             tenant_request TEXT)""")
         c.execute("CREATE INDEX IF NOT EXISTS appointments_start ON appointments(start)")
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS appointments_token ON appointments(token)")
+        c.execute("""CREATE TABLE IF NOT EXISTS offers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, created TEXT, updated TEXT, batch TEXT, lease_id TEXT,
+            unit_id TEXT, address TEXT, kind TEXT, staff_id TEXT, tenants TEXT, windows TEXT, cap INTEGER,
+            token TEXT, status TEXT, chosen TEXT, appt_id INTEGER, sent_at TEXT, reminder_at TEXT,
+            flagged_at TEXT, tenant_message TEXT, notes TEXT, created_by TEXT, history TEXT)""")
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS offers_token ON offers(token)")
+        c.execute("CREATE INDEX IF NOT EXISTS offers_batch ON offers(batch)")
+        cols = {r[1] for r in c.execute("PRAGMA table_info(appointments)")}
+        if "window" not in cols:     # added Dec 2026: booked from tenant time options (arrival window)
+            c.execute('ALTER TABLE appointments ADD COLUMN "window" INTEGER DEFAULT 0')
+        if "offer_id" not in cols:
+            c.execute("ALTER TABLE appointments ADD COLUMN offer_id INTEGER")
         c.execute("""CREATE TABLE IF NOT EXISTS notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, lease_id TEXT, address TEXT, kind TEXT,
             text TEXT, author TEXT)""")
@@ -325,19 +337,20 @@ def _appt(r):
         except ValueError:
             d[k] = [] if k != "tenant_request" else None
     d["key_entry"] = bool(d.get("key_entry"))
+    d["window"] = bool(d.get("window"))
     return d
 
 
 def add_appointment(d):
     with _lock, _conn() as c:
         cur = c.execute("""INSERT INTO appointments(created,updated,lease_id,unit_id,address,kind,start,"end",
-                           staff_id,tenants,key_entry,status,notes,token,created_by,history)
-                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                           staff_id,tenants,key_entry,status,notes,token,created_by,history,"window",offer_id)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (_now(), _now(), str(d.get("lease_id") or ""), str(d.get("unit_id") or ""), d["address"],
                          d.get("kind") or "", d["start"], d["end"], d.get("staff_id") or "",
                          json.dumps(d.get("tenants") or []), 1 if d.get("key_entry") else 0,
                          d.get("status") or "scheduled", d.get("notes") or "", d["token"], d.get("created_by") or "",
-                         json.dumps(d.get("history") or [])))
+                         json.dumps(d.get("history") or []), 1 if d.get("window") else 0, d.get("offer_id")))
         return cur.lastrowid
 
 
@@ -346,10 +359,10 @@ def update_appointment(appt_id, **fields):
         return
     sets, args = ["updated=?"], [_now()]
     for k, v in fields.items():
-        col = '"end"' if k == "end" else k
+        col = '"%s"' % k if k in ("end", "window") else k
         if k in _APPT_JSON:
             v = json.dumps(v)
-        if k == "key_entry":
+        if k in ("key_entry", "window"):
             v = 1 if v else 0
         sets.append("%s=?" % col)
         args.append(v)
@@ -405,3 +418,106 @@ def save_staff(rows):
                       "rentcheck_email": (r.get("rentcheck_email") or "").strip()[:120]})
     set("staff", json.dumps(clean))
     return clean
+
+
+# ---------- time offers (a few windows texted to the tenant, who picks one) ----------
+_OFFER_JSON = ("tenants", "windows", "history")
+
+
+def _offer(r):
+    d = dict(r)
+    for k in _OFFER_JSON:
+        try:
+            d[k] = json.loads(d[k]) if d.get(k) else []
+        except ValueError:
+            d[k] = []
+    return d
+
+
+def add_offer(d):
+    with _lock, _conn() as c:
+        cur = c.execute("""INSERT INTO offers(created,updated,batch,lease_id,unit_id,address,kind,staff_id,tenants,
+                           windows,cap,token,status,sent_at,notes,created_by,history)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (_now(), _now(), d["batch"], str(d.get("lease_id") or ""), str(d.get("unit_id") or ""),
+                         d["address"], d.get("kind") or "", d.get("staff_id") or "", json.dumps(d.get("tenants") or []),
+                         json.dumps(d["windows"]), int(d.get("cap") or 2), d["token"], d.get("status") or "open",
+                         d.get("sent_at") or "", d.get("notes") or "", d.get("created_by") or "",
+                         json.dumps(d.get("history") or [])))
+        return cur.lastrowid
+
+
+def update_offer(offer_id, **fields):
+    if not fields:
+        return
+    sets, args = ["updated=?"], [_now()]
+    for k, v in fields.items():
+        if k in _OFFER_JSON:
+            v = json.dumps(v)
+        sets.append("%s=?" % k)
+        args.append(v)
+    args.append(int(offer_id))
+    with _lock, _conn() as c:
+        c.execute("UPDATE offers SET %s WHERE id=?" % ", ".join(sets), args)
+
+
+def offer(offer_id=None, token=None):
+    with _conn() as c:
+        if token is not None:
+            r = c.execute("SELECT * FROM offers WHERE token=?", (str(token),)).fetchone()
+        else:
+            r = c.execute("SELECT * FROM offers WHERE id=?", (int(offer_id),)).fetchone()
+    return _offer(r) if r else None
+
+
+def offers(statuses=None, lease_id=None, batch=None, since=None, limit=300):
+    q, args = "SELECT * FROM offers WHERE 1=1", []
+    if statuses:
+        q += " AND status IN (%s)" % ",".join("?" * len(statuses)); args.extend(statuses)
+    if lease_id:
+        q += " AND lease_id = ?"; args.append(str(lease_id))
+    if batch:
+        q += " AND batch = ?"; args.append(batch)
+    if since:
+        q += " AND created >= ?"; args.append(since)
+    q += " ORDER BY id DESC LIMIT ?"; args.append(int(limit))
+    with _conn() as c:
+        return [_offer(r) for r in c.execute(q, args)]
+
+
+def window_taken(batch, window_id):
+    """How many households in this batch hold this window (picked it, or are booking it right now)."""
+    with _conn() as c:
+        r = c.execute("SELECT COUNT(*) n FROM offers WHERE batch=? AND chosen=? AND status IN ('booking','booked')",
+                      (batch, window_id)).fetchone()
+    return int(r["n"])
+
+
+def claim_window(offer_id, window_id, cap):
+    """Atomically hold a window for this household if the batch still has room. True if held."""
+    with _lock:
+        c = _conn()
+        c.isolation_level = None          # we run the transaction ourselves
+        try:
+            c.execute("BEGIN IMMEDIATE")
+            o = c.execute("SELECT batch, status FROM offers WHERE id=?", (int(offer_id),)).fetchone()
+            if not o or o["status"] not in ("open", "no_response", "none_work"):
+                c.execute("ROLLBACK")
+                return False
+            n = c.execute("SELECT COUNT(*) n FROM offers WHERE batch=? AND chosen=? AND status IN ('booking','booked')",
+                          (o["batch"], window_id)).fetchone()["n"]
+            if n >= int(cap):
+                c.execute("ROLLBACK")
+                return False
+            c.execute("UPDATE offers SET status='booking', chosen=?, updated=? WHERE id=?",
+                      (window_id, _now(), int(offer_id)))
+            c.execute("COMMIT")
+            return True
+        except Exception:
+            try:
+                c.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+        finally:
+            c.close()
