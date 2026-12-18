@@ -101,6 +101,9 @@ function needItems(){
     acts: `<button class="btn sm" data-new="${esc(o.lease_id)}">Send new times</button><button class="btn sec sm" data-book="${esc(o.lease_id)}">Book a set time</button>${(o.tenants||[])[0] && o.tenants[0].phone ? `<a class="btn ghost sm" href="tel:${esc(o.tenants[0].phone)}">Call</a>` : ""}`}));
   T.past_open.forEach(a => out.push({ic: "gold", e: "✓", t: `${a.address}: how did it go?`, s: `Visit was ${dt(a.start).toLocaleDateString([], {weekday:"short", month:"short", day:"numeric"})} ${ftime(dt(a.start))} with ${esc(staffName(a.staff_id))}`,
     acts: `<button class="btn sm" data-done="${a.id}">Done</button><button class="btn sec sm" data-noshow="${a.id}">No-show</button>`}));
+  (T.rc_errors || []).forEach(a => out.push({ic: "amber", e: "!", t: `${a.address}: not set up in RentCheck`,
+    s: `Visit ${dt(a.start).toLocaleDateString([], {weekday:"short", month:"short", day:"numeric"})} with ${esc(staffName(a.staff_id))}. ${esc(a.rentcheck_error)}`,
+    acts: `<button class="btn sm" data-rc="${a.id}">Try again</button><a class="btn sec sm" href="/inspections/schedule">Schedule</a>`}));
   if(T.calendar_errors.length){
     const n = T.calendar_errors.length, a = T.calendar_errors[0];
     out.push({ic: "amber", e: "!", t: n === 1 ? `${a.address}: no calendar invite` : `${n} upcoming visits have no calendar invite`,
@@ -157,6 +160,8 @@ function wire(){
   document.querySelectorAll("[data-new]").forEach(b => b.onclick = () => SV.open({leases: [b.dataset.new]}));
   document.querySelectorAll("[data-book]").forEach(b => b.onclick = () => SV.open({leases: [b.dataset.book], mode: "book"}));
   document.querySelectorAll("[data-done]").forEach(b => b.onclick = () => setStatus(b.dataset.done, "completed"));
+  document.querySelectorAll("[data-rc]").forEach(b => b.onclick = async () => { b.disabled = true; b.textContent = "Working…";
+    try{ const r = await api(`appointments/${b.dataset.rc}/rentcheck`, {}); b.textContent = r.result; setTimeout(load, 1500); }catch(e){ b.textContent = e.message; } });
   document.querySelectorAll("[data-noshow]").forEach(b => b.onclick = () => setStatus(b.dataset.noshow, "no_show"));
 }
 async function setStatus(id, status){ try{ await api(`appointments/${id}/status`, {status}); load(); }catch(e){ alert(e.message); } }

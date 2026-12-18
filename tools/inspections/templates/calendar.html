@@ -116,6 +116,7 @@ function apRow(a){
   const tenants = (a.tenants||[]).map(t => `${esc(t.name)}${t.phone ? ` · <a href="tel:${esc(t.phone)}">${esc(t.phone)}</a>` : ""}`).join("<br>") || '<span class="muted">No tenants listed</span>';
   const open = OPEN.includes(a.status);
   const req = a.tenant_request ? `<div class="say" style="background:var(--red-l);border-radius:8px;padding:6px 9px;font-size:13px;margin-top:6px"><b>Tenant:</b> ${esc(a.tenant_request.message || "(no message)")}</div>` : "";
+  const rcBad = a.rentcheck_error && OPEN.includes(a.status) ? `<span class="err" title="${esc(a.rentcheck_error)}">Not in RentCheck</span> · ` : "";
   const cal = a.gcal_event_id ? `<a href="${esc(a.gcal_link)}" target="_blank">Calendar</a>` : (a.calendar_error ? `<span class="err" title="${esc(a.calendar_error)}">No calendar invite</span>` : "");
   const cls = ["ap", a.key_entry ? "key" : "", a.window ? "win" : "", a.status.endsWith("_requested") ? "req" : "", open ? "" : "dim", String(a.id) === HL ? "hl" : ""].join(" ");
   return `<div class="${cls}" id="ap${a.id}">
@@ -123,7 +124,7 @@ function apRow(a){
     <div><div class="addr">${esc(a.address)}</div>
       <div class="meta">${esc(a.kind)} · ${esc(staffName(a.staff_id))} ${a.key_entry ? '<span class="pill amber">Key entry</span>' : ""}${a.window ? ' <span class="pill blue">Tenant picked</span>' : ""} ${ST[a.status]||""}</div>
       <div class="ppl">${tenants}</div>${req}${a.notes ? `<div class="meta">${esc(a.notes)}</div>` : ""}
-      <div class="lnk">${cal}${cal ? " · " : ""}<a href="#" data-copy="${esc(a.link)}">Copy tenant link</a>${a.reminder_sent && a.reminder_sent !== "no phone" ? " · reminder sent" : ""}</div></div>
+      <div class="lnk">${rcBad}${cal}${cal ? " · " : ""}<a href="#" data-copy="${esc(a.link)}">Copy tenant link</a>${a.reminder_sent && a.reminder_sent !== "no phone" ? " · reminder sent" : ""}</div></div>
     <div class="acts">${open ? `<button class="btn sec sm" data-move="${a.id}">Move</button><button class="btn danger sm" data-cancel="${a.id}">Cancel</button>` : ""}
       ${open && a.status !== "scheduled" ? `<button class="btn sec sm" data-keep="${a.id}">Keep this time</button>` : ""}
       ${open && s < new Date() ? `<button class="btn sm" data-done="${a.id}">Done</button><button class="btn sec sm" data-noshow="${a.id}">No-show</button>` : ""}</div>

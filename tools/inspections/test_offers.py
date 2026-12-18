@@ -114,6 +114,30 @@ class OfferTests(unittest.TestCase):
             offers.tick()
         self.assertEqual(self.texts(), [])                                         # no reminder for a booked home
 
+    def test_booking_creates_the_rentcheck_walkthrough_when_missing(self):
+        from tools.inspections import rcwalk, rentcheck
+        with mock.patch.object(appts, "RC_ASYNC", False), mock.patch.object(rentcheck, "configured", return_value=True), \
+                mock.patch.object(rcwalk, "move_due_to", return_value="No open inspection in RentCheck to update") as mv, \
+                mock.patch.object(rcwalk, "create_walkthrough", return_value={"assigned": "Brooks", "due": "2026-12-03",
+                                                                             "inspection_id": "rc1"}) as mk:
+            a = appts.book("L1", "2026-12-03", "10:00", "brooks")
+            mk.assert_called_once_with("L1", "brooks", due_date="2026-12-03", author="booking", exact_due=True)
+            self.assertIn("Created the walkthrough", a["result"]["rentcheck"])
+            appts.book("L3", "2026-12-03", "11:00", "brooks", kind="Move-out")       # only routine walkthroughs
+            self.assertEqual(mk.call_count, 1)
+            mv.return_value = "RentCheck due date set to 2026-12-04"                 # already in RentCheck: just move it
+            r = appts.reschedule(a["id"], "2026-12-04", "10:00")
+            self.assertEqual(r["result"]["rentcheck"], "RentCheck due date set to 2026-12-04")
+            self.assertEqual(mk.call_count, 1)
+            mv.return_value = "No open inspection in RentCheck to update"
+            mk.side_effect = ValueError("Couldn't find this unit in RentCheck.")
+            b = appts.book("L4", "2026-12-03", "13:00", "brooks")
+            self.assertIn("not updated", b["result"]["rentcheck"])
+            self.assertEqual(store.appointment(b["id"])["rentcheck_error"], "Couldn't find this unit in RentCheck.")
+            mk.side_effect = None
+            appts._rentcheck_work(b["id"])                                            # retry clears it
+            self.assertEqual(store.appointment(b["id"])["rentcheck_error"], "")
+
     def test_validation(self):
         with self.assertRaises(ValueError):
             offers.send(["L1"], [{"date": "2026-11-30", "start": "09:00", "end": "12:00"}], "brooks")   # past

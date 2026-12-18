@@ -251,7 +251,7 @@ def book(lease_id, date, time, staff_id, kind="Routine maintenance walkthrough",
     cal = _calendar(appt, staff, facts, "create")
     pets = bool(facts["pets"] or facts.get("pet_notes"))
     txt = _text(appt, "booked", staff, pets, str(appt_id)) if notify else "No text (staff chose not to)"
-    rc = _rentcheck_due(address, start)
+    rc = _rentcheck_sync(appt_id)
     store.log("appointments", "%s at %s: %s %s with %s. %s. %s. %s." % (
         "Key entry" if key_entry else ("Tenant picked" if window else "Booked"), address, fmt_day(start),
         when_text(start, end, window or key_entry), staff["name"], cal, txt, rc), ref=str(appt_id))
@@ -356,6 +356,62 @@ def book_key_entry(lease_ids, date, staff_id, start_time="09:00", window_hours=3
     return out
 
 
+RC_ASYNC = True      # tests run the RentCheck step inline
+import threading as _threading
+_RC_LOCK = _threading.Lock()   # one RentCheck update at a time (a key-entry batch books several homes at once)
+
+
+def _rentcheck_sync(appt_id):
+    """Make RentCheck match the booking: move the open walkthrough's due date to the visit day, or, for a
+    routine walkthrough with nothing open in RentCheck, create it assigned to the visiting inspector.
+    RentCheck calls are slow, so this runs in the background; problems land on the appointment and in Slack."""
+    from . import rentcheck
+    if not rentcheck.configured():
+        return "RentCheck not connected"
+    if RC_ASYNC:
+        import threading
+        threading.Thread(target=_rentcheck_work, args=(appt_id,), daemon=True).start()
+        return "RentCheck updating"
+    return _rentcheck_work(appt_id)
+
+
+def _rentcheck_work(appt_id):
+    with _RC_LOCK:
+        return _rentcheck_work_locked(appt_id)
+
+
+def _rentcheck_work_locked(appt_id):
+    from . import rcwalk
+    a = store.appointment(appt_id)
+    if not a:
+        return "Appointment not found"
+    start = _dt(a["start"])
+    try:
+        res = rcwalk.move_due_to(a["address"], start.isoformat())
+        if res.startswith("No open inspection") and a["kind"] == "Routine maintenance walkthrough":
+            made = rcwalk.create_walkthrough(a["lease_id"], a["staff_id"], due_date=start.date().isoformat(),
+                                             author="booking", exact_due=True)
+            res = "Created the walkthrough in RentCheck for %s, due %s" % (made["assigned"], made["due"])
+        elif res.startswith("RentCheck due date not changed"):
+            raise RuntimeError(res.split(": ", 1)[-1])
+        store.update_appointment(appt_id, rentcheck_error="", history=_history(a, res, "RentCheck"))
+        return res
+    except Exception as e:
+        msg = str(e) or e.__class__.__name__
+        store.update_appointment(appt_id, rentcheck_error=msg,
+                                 history=_history(a, "RentCheck not updated: %s" % msg, "RentCheck"))
+        store.log("appointments", "RentCheck not updated for %s: %s" % (a["address"], msg), ok=False, ref=str(appt_id))
+        try:
+            from . import slack
+            if slack.configured():
+                slack._api("chat.postMessage", {"channel": slack.CHANNEL, "unfurl_links": False, "text":
+                    ":warning: Booked %s for %s, but RentCheck wasn't updated: %s. Create the walkthrough from "
+                    "the Schedule tab." % (a["address"], fmt_day(start), msg)})
+        except Exception:
+            pass
+        return "RentCheck not updated: %s" % msg
+
+
 def _rentcheck_due(address, start):
     from . import rentcheck, rcwalk
     if not rentcheck.configured():
@@ -384,7 +440,7 @@ def reschedule(appt_id, date, time, staff_id=None, minutes=None, end_time=None, 
     cal = _calendar(appt, staff, facts, "update")
     pets = bool(facts.get("pets") or facts.get("pet_notes"))
     txt = _text(appt, "moved", staff, pets, str(appt["id"])) if notify else "No text"
-    rc = _rentcheck_due(appt["address"], start)
+    rc = _rentcheck_sync(appt["id"])
     store.log("appointments", "Moved %s to %s %s with %s. %s. %s. %s." % (
         appt["address"], fmt_day(start), fmt_time(start), staff["name"], cal, txt, rc), ref=str(appt["id"]))
     return dict(appt, result={"calendar": cal, "text": txt, "rentcheck": rc})
