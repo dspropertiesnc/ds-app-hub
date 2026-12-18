@@ -154,6 +154,10 @@
   .fu .ft{font-size:13.5px;line-height:1.4}
   .fu .fm{font-size:11.5px;color:var(--gray);margin-top:3px}
   .fu .p2{color:#b3261e}
+  .fu .rw{font-size:11.5px;color:var(--accent-dark);text-decoration:underline;margin-left:8px;cursor:pointer;white-space:nowrap}
+  .fu .rwbox textarea{width:100%;min-height:60px;font-size:14px;margin-top:4px}
+  .fu .rwbox .row{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
+  .fu .rwbox button{font-size:12.5px;padding:8px 10px;width:auto;flex:1;margin:0}
   .tcb{font-size:10px;font-weight:800;color:#5a3d12;border:1px solid #5a3d12;border-radius:4px;padding:0 4px;margin-left:4px;white-space:nowrap}
   .fgroup{font-size:12px;font-weight:700;color:var(--accent-dark);margin-top:14px;text-transform:uppercase;letter-spacing:.04em}
   .addcard{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:12px}
@@ -1116,8 +1120,12 @@ async function loadFollowup(){
       const d=document.createElement('div'); d.className='fu'+(l.done?' done':'');
       const mark=l.priority===2?'<b class="p2">** </b>':(l.priority===1?'<b>* </b>':'');
       d.innerHTML='<div class="cb">'+(l.done?'☑':'☐')+'</div><div style="flex:1"><div class="ft'+(l.priority===2?' p2':'')+'">'+mark+esc(l.task)+(l.qty>1?' (Qty '+l.qty+')':'')+
-        (l.tc?'<span class="tcb">TENANT CHARGE</span>':'')+'</div><div class="fm">'+esc(l.trade)+(l.note?' · '+esc(l.note):'')+(l.done?'<br>Done '+esc(l.doneLabel):'')+'</div></div>';
+        (l.tc?'<span class="tcb">TENANT CHARGE</span>':'')+'</div><div class="fm">'+esc(l.trade)+(l.note?' · '+esc(l.note):'')+(l.done?'<br>Done '+esc(l.doneLabel):'')+
+        (l.editable?'<span class="rw">'+(l.edited?'Reworded · edit':'Edit wording')+'</span>':'')+'</div></div>';
+      const rw=d.querySelector('.rw');
+      if(rw) rw.onclick=ev=>{ ev.stopPropagation(); rewordBox(d,l); };
       d.onclick=async()=>{
+        if(d.querySelector('.rwbox')) return;
         if(!me()){ const n=prompt('Your name (stamped on the check-off):'); if(!n) return; $('me').value=n; try{ localStorage.setItem(LSME,n); }catch(e){} }
         d.style.opacity=.4;
         try{ const r=await fetch('api/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job:state.job,line:l.id,done:!l.done,by:me()})});
@@ -1127,6 +1135,24 @@ async function loadFollowup(){
       box.appendChild(d);
     });
   }catch(e){ $('fucount').textContent='Could not load. Check your connection.'; }
+}
+function rewordBox(d,l){
+  if(d.querySelector('.rwbox')) return;
+  const b=document.createElement('div'); b.className='rwbox';
+  b.innerHTML='<textarea></textarea><div class="row"><button class="btn">Save wording</button>'+
+    (l.edited?'<button class="btn ghost" data-a="auto">Use automatic wording</button>':'')+'<button class="btn ghost" data-a="x">Cancel</button></div>';
+  b.querySelector('textarea').value=l.task;
+  b.onclick=ev=>ev.stopPropagation();
+  const send=async task=>{
+    b.style.opacity=.5;
+    try{ const r=await fetch('api/task',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job:state.job,line:l.id,task:task,by:me()})});
+         if(!r.ok) throw new Error(); }catch(e){ b.style.opacity=1; b.querySelector('.row').insertAdjacentHTML('beforeend','<span class="warn">Not saved: check your connection.</span>'); return; }
+    loadFollowup();
+  };
+  b.querySelector('button').onclick=()=>{ const t=b.querySelector('textarea').value.trim(); if(t) send(t); };
+  b.querySelectorAll('button[data-a]').forEach(x=>x.onclick=()=>{ if(x.dataset.a==='auto') send(''); else b.remove(); });
+  d.querySelector('div[style]').appendChild(b);
+  b.querySelector('textarea').focus();
 }
 $('furemain').onchange=loadFollowup;
 

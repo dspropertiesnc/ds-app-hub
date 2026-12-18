@@ -187,6 +187,44 @@ cov = next(r for g in elec["groups"] for r in g["rows"] if r["task"].startswith(
 assert cov["qty"] == 3 and " x1" in cov["where"] and " x2" in cov["where"], cov
 assert c.get("/makeready/api/list").get_json()["inspections"][0]["completed"]
 
+# Task wording from the inspector's note (John, Dec 18 2026): Claude narrows the generic line once, it's stored,
+# an unchanged note is never re-sent, and a person's rewording always wins.
+from tools.makeready import tasks as TK
+with _mock.patch.object(TK, "write", return_value={seat["key"]: "Replace the cracked toilet seat."}) as _w:
+    ls = c.get("/makeready/api/lines/" + job).get_json()["lines"]
+    assert _w.call_count == 1 and {i["id"] for i in _w.call_args[0][0]} == {seat["key"], blind["key"]}
+    assert next(l for l in ls if l["id"] == seat["key"])["task"] == "Replace the cracked toilet seat."
+    assert next(l for l in ls if l["id"] == blind["key"])["task"].startswith("Install new 2")   # skipped -> standard
+    c.get("/makeready/api/lines/" + job); c.post("/makeready/generate", json={"job": job, "by": "room"})
+    assert _w.call_count == 1                                       # stored: not asked again
+c.post("/makeready/api/save", json={"state": state})                 # a phone save can't wipe the wording
+st = c.get("/makeready/api/load/" + job).get_json()["state"]
+assert st["tasks"][seat["key"]]["task"] == "Replace the cracked toilet seat."
+assert c.post("/makeready/api/task", json={"job": job, "line": "c:x1", "task": "Replace the cracked oak threshold at the front door", "by": "Katie"}).get_json()["ok"]
+assert c.post("/makeready/api/task", json={"job": job, "line": "std:x", "task": "no"}).status_code == 400
+ls = c.get("/makeready/api/lines/" + job).get_json()["lines"]
+x1 = next(l for l in ls if l["id"] == "c:x1")
+assert x1["task"].startswith("Replace the cracked oak threshold") and x1["edited"] and x1["editable"]
+st = c.get("/makeready/api/load/" + job).get_json()["state"]
+rows = [r for s in sow.build_doc(st, pdir, {}, by="room")[0]["sections"] for g in s["groups"] for r in g["rows"]]
+assert any(r["task"] == "Replace the cracked toilet seat." for r in rows)
+assert c.post("/makeready/api/task", json={"job": job, "line": "c:x1", "task": ""}).get_json()["ok"]   # back to automatic
+assert next(l for l in c.get("/makeready/api/lines/" + job).get_json()["lines"] if l["id"] == "c:x1")["task"] == "Replace cracked threshold"
+# no API key: the standard line, nothing breaks
+assert TK.refresh({"sections": st["sections"], "marks": {seat["key"]: {"s": "flag", "n": "loose"}}}) == {}
+
+# Kitchen sub-sections print under one Kitchen heading (by room, by trade, report)
+secsK = CL.build({"bedrooms": 1, "dishwasher": True, "fridge": True})
+mk = {i["key"]: {"s": "ok"} for s_ in secsK for i in s_["items"]}
+picks = [next(s_ for s_ in secsK if s_["id"] == sid)["items"][0] for sid in ("kitchen", "range", "fridge", "kitchen_plumb")]
+for it in picks:
+    mk[it["key"]] = {"s": "flag", "n": ""}
+docK, _ = sow.build_doc({"sections": secsK, "marks": mk, "profile": {}}, pdir, {}, by="room")
+interior = next(s_ for s_ in docK["sections"] if s_["name"] == "Interior")
+assert [g["name"] for g in interior["groups"]] == ["Kitchen"] and len(interior["groups"][0]["rows"]) == 4, interior["groups"]
+docT, _ = sow.build_doc({"sections": secsK, "marks": mk, "profile": {}}, pdir, {}, by="trade")
+assert not any("Kitchen:" in (r.get("where") or "") for s_ in docT["sections"] for g in s_["groups"] for r in g["rows"])
+
 # whole-unit repaint covers every room's paint/patch items
 secs3 = CL.build({"bedrooms": 2})
 whole = next(i for i in secs3[0]["items"] if i["label"].startswith("Whole interior needs paint"))

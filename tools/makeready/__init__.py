@@ -24,6 +24,7 @@ from . import checklist as CL
 from . import sow
 from . import sow_doc
 from . import report
+from . import tasks as TK
 
 bp = Blueprint("makeready", __name__, url_prefix="/makeready", template_folder="templates")
 
@@ -164,6 +165,7 @@ def api_save():
         st["archived"] = cur.get("archived") or False  # only /api/archive changes this
         st["suppliesEmailedAt"] = cur.get("suppliesEmailedAt")  # only /supplies/email changes this
         st["filed"] = cur.get("filed")                          # only file_report changes this
+        st["tasks"] = cur.get("tasks") or {}                    # only _refresh_tasks and /api/task change this
         if cur.get("completedAt"):
             for k in LOCKED_KEYS:          # the original walk is locked once complete
                 if k in cur:
@@ -234,10 +236,53 @@ def api_archive():
     return jsonify({"ok": True, "archived": st["archived"]})
 
 
+def _refresh_tasks(job):
+    """Word the task lines for flagged items from the inspector's notes (tasks.py). Claude runs outside the lock;
+    only new wording is merged in, so a person's edit made meanwhile is never overwritten."""
+    st = _load(job)
+    if not st:
+        return None
+    got = TK.refresh(st)
+    if got:
+        with _lock:
+            cur = _load(job) or st
+            have = cur.setdefault("tasks", {})
+            for k, v in got.items():
+                if not (have.get(k) or {}).get("edited"):
+                    have[k] = v
+            _write_json(os.path.join(STORE, job, "state.json"), cur)
+            st = cur
+    return st
+
+
+@bp.route("/api/task", methods=["POST"])
+def api_task():
+    """Follow-up screen: reword one line. An empty task goes back to the automatic wording."""
+    data = request.get_json(silent=True) or {}
+    job = _safe_id(data.get("job"))
+    lid = str(data.get("line") or "")[:120]
+    task = " ".join(str(data.get("task") or "").split())[:400]
+    if not job or not lid or lid.startswith("std:"):
+        return jsonify({"error": "bad request"}), 400
+    with _lock:
+        st = _load(job)
+        if not st:
+            return jsonify({"error": "not found"}), 404
+        have = st.setdefault("tasks", {})
+        if task:
+            have[lid] = {"task": task, "edited": True, "by": (data.get("by") or "")[:60], "at": sow.now_iso()}
+        else:
+            have.pop(lid, None)
+        _write_json(os.path.join(STORE, job, "state.json"), st)
+    if not task:
+        _refresh_tasks(job)
+    return jsonify({"ok": True})
+
+
 @bp.route("/api/lines/<job>")
 def api_lines(job):
     job = _safe_id(job)
-    st = _load(job) if job else None
+    st = _refresh_tasks(job) if job else None
     if not st:
         return jsonify({"error": "not found"}), 404
     ls = sow.checklist_lines(st)
@@ -324,6 +369,7 @@ def file_report(job, background=True):
     st = _load(job)
     if not st or not st.get("completedAt"):
         return None
+    st = _refresh_tasks(job) or st
     res = {"at": sow.now_iso(), "errors": []}
     name = report.file_name(st)
     path = os.path.join(_jdir(job), name)
@@ -377,10 +423,10 @@ def report_pdf(job):
     st = _load(job) if job else None
     if not st:
         return "Not found", 404
+    st = _refresh_tasks(job) or st
     name = report.file_name(st)
     path = os.path.join(_jdir(job), name)
-    if not os.path.exists(path):
-        report.build(st, _pdir(job), path, logo_path=LOGO)
+    report.build(st, _pdir(job), path, logo_path=LOGO)      # always current: task lines can be reworded after filing
     return send_file(path, as_attachment=False, download_name=name)
 
 
@@ -555,6 +601,7 @@ def generate():
         return jsonify({"error": "Inspection not found. Save it first."}), 404
     if not st.get("completedAt"):
         return jsonify({"error": "Mark the inspection complete first."}), 400
+    st = _refresh_tasks(job) or st
     doc, n = sow.build_doc(st, _pdir(job), _photo_meta(job), by=by)
     out = os.path.join(_jdir(job), _doc_name(st, by))
     sow_doc.build(doc, out, logo_path=LOGO)

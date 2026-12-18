@@ -1,8 +1,10 @@
 """Scope of Work from a saved make-ready inspection.
 
-Deterministic on purpose: every task line comes from the checklist's `fix`
-text (or the inspector's own words for an item they added), so two people
-walking the same unit get the same document. No AI rewriting.
+Every task line comes from the checklist's `fix` text, narrowed to what the
+inspector's note says is wrong (tasks.py: written once by Claude and stored,
+so the document doesn't change between downloads), or the inspector's own
+words for an item they added. The office can reword any line on the
+Follow-up screen; that wording always wins.
 
 Only real work reaches the contractor: flagged items, items the inspector
 added, and the few every-turn lines marked contractor=True in checklist.py.
@@ -15,6 +17,7 @@ Markers on each line:
 """
 import datetime, os
 from . import checklist as CL
+from . import tasks as TK
 
 try:
     from zoneinfo import ZoneInfo
@@ -94,6 +97,16 @@ def missing(state):
 # --------------------------------------------------------------------------
 # Lines
 # --------------------------------------------------------------------------
+def room_name(name):
+    """Kitchen sub-sections ("Kitchen: Range & Vent Hood") print under one Kitchen heading (John, Dec 18 2026)."""
+    return name.split(": ", 1)[0] if ": " in (name or "") else name
+
+
+def _edited(state, lid):
+    cur = (state.get("tasks") or {}).get(lid) or {}
+    return cur.get("task") if cur.get("edited") and cur.get("task") else None
+
+
 def _qty(v):
     try:
         return max(1, int(v))
@@ -117,18 +130,21 @@ def lines(state):
         for it in sec.get("items", []):
             m = marks.get(it["key"]) or {}
             if m.get("s") == "flag" and not covered(it, marks):
-                walk.append(_line(it.get("fix") or it["label"], m, it.get("trade"), sec["zone"], sec["name"], m.get("p"),
+                task = TK.for_line(state, it, (m.get("n") or "").strip()) or it.get("fix") or it["label"]
+                walk.append(_line(task, m, it.get("trade"), sec["zone"], room_name(sec["name"]), m.get("p"),
                                   lid=it["key"]))
         for c in custom.get(sec["id"], []) or []:
             if (c.get("task") or "").strip():
-                walk.append(_line(c["task"], c, c.get("trade"), sec["zone"], sec["name"], c.get("p"),
-                                  lid="c:%s" % c.get("id")))
+                lid = "c:%s" % c.get("id")
+                walk.append(_line(_edited(state, lid) or c["task"], c, c.get("trade"), sec["zone"], room_name(sec["name"]),
+                                  c.get("p"), lid=lid))
     adds = []
     for a in state.get("addenda") or []:
         if (a.get("task") or "").strip() and not a.get("deleted"):
             zone = "Exterior" if a.get("zone") == "Exterior" else "Interior"
-            adds.append(_line(a["task"], a, a.get("trade"), zone, a.get("room") or "General", a.get("p"),
-                              added={"at": a.get("addedAt"), "by": a.get("by") or ""}, lid="a:%s" % a.get("id")))
+            lid = "a:%s" % a.get("id")
+            adds.append(_line(_edited(state, lid) or a["task"], a, a.get("trade"), zone, room_name(a.get("room") or "General"),
+                              a.get("p"), added={"at": a.get("addedAt"), "by": a.get("by") or ""}, lid=lid))
     std = [{"id": "std:" + CL._slug(t[:60]), "task": t, "trade": tr, "contractor": con}
            for t, tr, con in CL.standard_lines(state.get("profile"), marks=marks)]
     return std, walk, adds
@@ -265,11 +281,13 @@ def checklist_lines(state):
     for l in walk:
         out.append({"id": l["id"], "group": "%s: %s" % (l["zone"], l["room"]), "task": l["task"], "trade": l["trade"],
                     "priority": l["priority"], "tc": l["tc"], "qty": l["qty"], "note": l["note"],
-                    "photos": l["photos"], "done": done.get(l["id"])})
+                    "photos": l["photos"], "done": done.get(l["id"]), "editable": True,
+                    "edited": bool(_edited(state, l["id"]))})
     for l in adds:
         out.append({"id": l["id"], "group": "Added %s: %s" % (fmt_date(l["added"]["at"]), l["room"]), "task": l["task"],
                     "trade": l["trade"], "priority": l["priority"], "tc": l["tc"], "qty": l["qty"], "note": l["note"],
-                    "photos": l["photos"], "done": done.get(l["id"]), "added": True})
+                    "photos": l["photos"], "done": done.get(l["id"]), "added": True, "editable": True,
+                    "edited": bool(_edited(state, l["id"]))})
     for o in out:
         if o["done"]:
             o["doneLabel"] = "%s%s" % (fmt_ts(o["done"].get("at")), (" by " + o["done"]["by"]) if o["done"].get("by") else "")
