@@ -85,6 +85,8 @@ def init():
             c.execute('ALTER TABLE appointments ADD COLUMN "window" INTEGER DEFAULT 0')
         if "offer_id" not in cols:
             c.execute("ALTER TABLE appointments ADD COLUMN offer_id INTEGER")
+        if "rentcheck_error" not in cols:
+            c.execute("ALTER TABLE appointments ADD COLUMN rentcheck_error TEXT DEFAULT ''")
         c.execute("""CREATE TABLE IF NOT EXISTS notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, lease_id TEXT, address TEXT, kind TEXT,
             text TEXT, author TEXT)""")

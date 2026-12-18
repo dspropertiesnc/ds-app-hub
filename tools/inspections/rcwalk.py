@@ -4,7 +4,8 @@ The Inspection Schedule is worked out from Rentvine leases and finished reports.
 (Post Move-In: 90 days after lease start; Pre-Renewal: 90 days before lease end) create walkthroughs on their
 dates, but nothing creates them for month-to-month or long leases, or for units that were already overdue.
 So every row shows the open RentCheck inspection for that unit (or "Not in RentCheck"), and staff can create
-it with one click; booking an appointment moves the RentCheck due date to the appointment day.
+it with one click. Booking a visit moves the open walkthrough's due date to the visit day, or, for a routine
+walkthrough with nothing open, creates it assigned to the visiting inspector (appts._rentcheck_sync).
 
 Open = Scheduled, Not Started, Started, Revision Requested. Submitted (Awaiting/In Review) shows as submitted.
 """
@@ -67,7 +68,7 @@ def walkthrough_template():
     raise RuntimeError("Couldn't find the '%s' template in RentCheck." % WALK_TEMPLATE)
 
 
-def create_walkthrough(lease_id, staff_id, due_date=None, author=""):
+def create_walkthrough(lease_id, staff_id, due_date=None, author="", exact_due=False):
     """Create the routine walkthrough in RentCheck for a schedule row, assigned to the inspector."""
     from . import schedule, movein
     row = next((r for r in (schedule.load() or {}).get("rows", []) if str(r.get("lease_id")) == str(lease_id)), None)
@@ -80,7 +81,7 @@ def create_walkthrough(lease_id, staff_id, due_date=None, author=""):
     staff = next((s for s in store.staff() if s["id"] == staff_id), None)
     rc_email = (staff or {}).get("rentcheck_email") or (staff or {}).get("email")
     if not rc_email:
-        raise ValueError("Add the inspector's RentCheck login email on the Appointments page first.")
+        raise ValueError("%s has no RentCheck login email (Inspections > Settings)." % ((staff or {}).get("name") or "The inspector"))
     rc = movein.rc_property(row.get("unit_id"), row["address"])
     if not rc:
         raise ValueError("Couldn't find this unit in RentCheck.")
@@ -90,7 +91,9 @@ def create_walkthrough(lease_id, staff_id, due_date=None, author=""):
         due = datetime.date.fromisoformat(str(due_date or row.get("due") or "")[:10])
     except ValueError:
         due = None
-    if not due or due < today + datetime.timedelta(days=2):
+    if exact_due and due and due >= today:
+        pass                                  # booked visit: due the day of the visit
+    elif not due or due < today + datetime.timedelta(days=2):
         due = today + datetime.timedelta(days=7)
     tmpl = walkthrough_template()
     body = {"inspection_template_id": tmpl["id"], "property_ids": [rc["id"]], "due_date": "%s 23:59:00" % due,

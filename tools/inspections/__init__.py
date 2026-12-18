@@ -431,6 +431,14 @@ def api_appointment_book():
         return _err(e)
 
 
+@bp.route("/api/appointments/<int:appt_id>/rentcheck", methods=["POST"])
+def api_appt_rentcheck(appt_id):
+    """Try the RentCheck step again (create the walkthrough or move its due date) for one booking."""
+    if not store.appointment(appt_id):
+        return jsonify({"error": "Appointment not found"}), 404
+    return jsonify({"result": appts._rentcheck_work(appt_id)})
+
+
 @bp.route("/api/appointments/key-entry", methods=["POST"])
 def api_key_entry():
     """Several homes, one day, key entry. preview=true returns the plan without booking or texting."""
@@ -585,13 +593,15 @@ def _today_data():
     cal_errors = [a for a in ap if a["status"] == "scheduled" and a.get("calendar_error") and
                   appts._dt(a["start"]).date() >= today]
     past_open = [a for a in ap if a["status"] == "scheduled" and appts._dt(a["end"]) < appts.now()]
+    rc_errors = [a for a in ap if a["status"] in appts.OPEN and a.get("rentcheck_error") and
+                 appts._dt(a["end"]) >= appts.now()]
     return {"now": appts.now().isoformat(), "counts": counts, "built": data.get("built"),
             "unplanned": [{"lease_id": r["lease_id"], "address": r["address"], "status": r["status"], "due": r.get("due"),
                            "last": r.get("last_date") or r.get("last"), "tenants": [t.get("name") for t in r.get("tenants") or []
                                                                                     if not t.get("cosigner")]}
                           for r in unplanned],
             "appointments": ap, "requests": requests_, "attention": attention, "waiting": waiting,
-            "calendar_errors": cal_errors, "past_open": past_open, "staff": store.staff()}
+            "calendar_errors": cal_errors, "past_open": past_open, "rc_errors": rc_errors, "staff": store.staff()}
 
 
 @bp.route("/api/today")
@@ -603,7 +613,8 @@ def api_today():
 def api_today_count():
     try:
         d = _today_data()
-        n = len(d["requests"]) + len(d["attention"]) + len(d["calendar_errors"]) + len(d["past_open"])
+        n = len(d["requests"]) + len(d["attention"]) + len(d["calendar_errors"]) + len(d["past_open"]) + \
+            len(d["rc_errors"])
     except Exception:
         n = 0
     return jsonify({"count": n})
