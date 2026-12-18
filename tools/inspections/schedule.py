@@ -2,7 +2,8 @@
 
 Cadence (John, Nov 29 2026):
   - Lease of 18 months or less (the 12-month leases): a walkthrough 90 days after the lease starts and
-    90 days before it ends.
+    90 days before it ends. Any walkthrough from the lease start on counts toward the 90-day one (John,
+    Dec 17 2026: e.g. a late renewal walkthrough done in the new lease's first month).
   - Month-to-month, or a lease longer than 18 months: every 6 months from the last inspection.
   - 1560 NC Hwy 68 (commercial): once a year.
   - Room-for-rent units (unit name contains "Room") aren't inspected and don't appear.
@@ -94,6 +95,8 @@ def next_due(lease_start, lease_end, month_to_month, inspections, today=None, an
     for i, (c, why) in enumerate(cps):
         nxt = cps[i + 1][0] if i + 1 < len(cps) else None
         lo = c - datetime.timedelta(days=WINDOW)
+        if i == 0:
+            lo = min(lo, lease_start)     # anything since the lease started covers the 90-day walkthrough
         hi = (nxt - datetime.timedelta(days=WINDOW)) if nxt else datetime.date.max
         covered = any(lo <= d < hi for d in inspections)
         if covered:

@@ -252,6 +252,14 @@ class ScheduleTests(unittest.TestCase):
         r = self.nd("2026-06-01", "2027-05-31", False, ["2026-09-10"], "2027-02-10")
         self.assertEqual(r["status"], "soon")
 
+    def test_walkthrough_in_first_month_counts(self):
+        # 3211 Winchester: lease 7/1, walkthrough 7/22 (69 days before the 9/29 checkpoint) now covers it
+        r = self.nd("2026-07-01", "2027-06-30", False, ["2026-07-22"], "2026-12-17")
+        self.assertEqual((r["due"].isoformat(), r["status"]), ("2027-04-01", "ok"))
+        # 4202 Henderson: walkthrough 7/7, before the 8/1 lease started, belongs to the old term
+        r = self.nd("2026-08-01", "2027-07-31", False, ["2026-07-07"], "2026-12-17")
+        self.assertEqual((r["due"].isoformat(), r["status"]), ("2026-10-30", "overdue"))
+
     def test_missed_first_rolls_to_second(self):
         r = self.nd("2026-01-01", "2026-12-31", False, [], "2026-11-29")
         self.assertEqual(r["due"].isoformat(), "2026-10-02")
