@@ -161,6 +161,11 @@
   .camtop{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:14px 16px;color:#fff;font-size:14px;font-weight:600;background:linear-gradient(rgba(0,0,0,.55),transparent)}
   .camtop button{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:18px;padding:7px 13px;font-size:13px;font-weight:700}
   .camtop button.on{background:#ffd54a;color:#222}
+  .camlens{position:absolute;left:0;right:0;bottom:128px;display:flex;justify-content:center;gap:10px;pointer-events:none}
+  .camlens button{pointer-events:auto;width:46px;height:46px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:13px;font-weight:800}
+  .camlens button.on{background:rgba(0,0,0,.75);color:#ffd54a;transform:scale(1.12)}
+  .camlens button{width:auto;min-width:46px;padding:0 12px}
+  .cam video{touch-action:none}
   .cambar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px 26px;background:#000}
   .camthumbs{display:flex;gap:6px;flex:1;overflow:hidden;min-width:0}
   .camthumbs img{width:44px;height:44px;object-fit:cover;border-radius:6px;border:1px solid #444;flex:0 0 auto}
@@ -333,6 +338,7 @@
 <div id="cam" class="cam hide">
   <video id="camv" playsinline muted autoplay></video>
   <div class="camtop"><span id="camcount">0 photos</span><button id="camtorch" type="button" class="hide">Light</button></div>
+  <div class="camlens hide" id="camlens"></div>
   <div class="cambar">
     <div class="camthumbs" id="camthumbs"></div>
     <button class="camshot" id="camshot" type="button" aria-label="Take photo"></button>
@@ -498,16 +504,18 @@ function photoBox(list, owner, rerender){
   const btns=document.createElement('div'); btns.className='phbtns';
   const inp=document.createElement('input'); inp.type='file'; inp.accept='image/*'; inp.multiple=true; inp.style.display='none';
   const iid='f_'+owner.replace(/[^a-z0-9]/gi,'_'); inp.id=iid;
-  inp.addEventListener('change',async e=>{
+  const onFiles=async e=>{
     const fs=[...e.target.files]; e.target.value='';
     const failed=(await Promise.all(fs.map(f=>queuePhoto(list,owner,rerender,f)))).filter(ok=>!ok).length;
     if(failed) alert(failed+' photo'+(failed>1?'s':'')+' did not upload. Check your signal and add '+(failed>1?'them':'it')+' again.');
-  });
+  };
+  inp.addEventListener('change',onFiles);
+
   if(CAM_OK){
     // The in-page camera stays open for as many shots as you need (no reload between photos).
     const cb=document.createElement('button'); cb.type='button'; cb.className='addph'; cb.textContent='\u{1F4F7} Take photos';
     cb.onclick=()=>openCam(list,owner,rerender);
-    const lib=document.createElement('label'); lib.className='addph lib'; lib.textContent='+ From library'; lib.setAttribute('for',iid);
+    const lib=document.createElement('label'); lib.className='addph lib'; lib.textContent='+ From camera roll (pick several)'; lib.setAttribute('for',iid);
     btns.appendChild(cb); btns.appendChild(lib);
   }else{
     const lab=document.createElement('label'); lab.className='addph'; lab.textContent='+ Add photo'; lab.setAttribute('for',iid);
@@ -545,20 +553,97 @@ function queuePhoto(list, owner, rerender, file){
 /* ---------- multi-shot camera ---------- */
 const CAM_OK=!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.isSecureContext);
 let camStream=null, camCtx=null, camTorch=false;
+/* Lenses. A web page opens the phone's main (1x) camera and can't use the Camera app's 0.5x button, so:
+   1. Zoom: Android Chrome (and some iPhones) let the page zoom the camera. If it can go below 1x we show .5x / 1x / 2x
+      buttons, and pinching the preview zooms on any phone that allows it.
+   2. Separate lenses: iPhones name them ("Back Ultra Wide Camera"), so they get .5x / 1x / 2x. Android lists them as
+      "camera2 2, facing back" with no hint which is which, so they get 1x / Lens 2 / Lens 3 to try.
+   3. No lens buttons? Shoot in the phone's camera app at 0.5x, then "+ From camera roll" takes several at once. */
+const CAM_SIZE={width:{ideal:3840},height:{ideal:2160}};
+let LENSES=null, lensIdx=0, ZOOM=null;
+function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+function lsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+async function findLenses(curId){
+  let devs=[]; try{ devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&d.label); }catch(e){}
+  const back=devs.filter(d=>!/front|user|facetime/i.test(d.label));
+  const pick=re=>back.find(d=>re.test(d.label));
+  const uw=pick(/ultra ?wide/i), main=pick(/^back camera$/i)||back.find(d=>/back camera/i.test(d.label)&&!/ultra|tele|dual|triple/i.test(d.label)),
+        tele=pick(/telephoto/i);
+  if(uw&&main) return [{id:uw.deviceId,label:'.5\u00d7'},{id:main.deviceId,label:'1\u00d7',main:true}].concat(tele?[{id:tele.deviceId,label:'2\u00d7'}]:[]);
+  const plain=back.filter(d=>!/dual|triple|depth|infrared/i.test(d.label));
+  if(plain.length<2) return [];
+  const first=plain.find(d=>d.deviceId===curId)||plain[0];
+  const rest=plain.filter(d=>d!==first).slice(0,3);
+  return [{id:first.deviceId,label:'1\u00d7',main:true}].concat(rest.map((d,k)=>({id:d.deviceId,label:'Lens '+(k+2)})));
+}
+function zoomCaps(){
+  try{ const tr=camStream.getVideoTracks()[0]; const c=tr.getCapabilities?tr.getCapabilities():{};
+    return c.zoom&&c.zoom.max>c.zoom.min?{min:c.zoom.min,max:c.zoom.max,step:c.zoom.step||0.1,now:(tr.getSettings().zoom||1)}:null; }
+  catch(e){ return null; }
+}
+async function setZoom(z){
+  if(!ZOOM) return;
+  z=Math.max(ZOOM.min,Math.min(ZOOM.max,z));
+  try{ await camStream.getVideoTracks()[0].applyConstraints({advanced:[{zoom:z}]}); ZOOM.now=z; lsSet('mr_zoom',String(z)); drawLenses(); }catch(e){}
+}
+function drawLenses(){
+  const box=$('camlens'); box.innerHTML='';
+  const add=(txt,on,fn)=>{ const b=document.createElement('button'); b.type='button'; b.textContent=txt; b.className=on?'on':''; b.onclick=fn; box.appendChild(b); };
+  if(ZOOM&&ZOOM.min<1){                       // zoom reaches the wide lens: .5x / 1x / 2x presets
+    const marks=[ZOOM.min,1].concat(ZOOM.max>=2?[2]:[]);
+    marks.forEach(z=>add((z<1?String(+z.toFixed(1)).replace(/^0/,''):z)+'\u00d7',Math.abs(ZOOM.now-z)<0.05,()=>setZoom(z)));
+  }else if(LENSES&&LENSES.length>1){
+    LENSES.forEach((l,i)=>add(l.label,i===lensIdx,()=>useLens(i)));
+  }
+  box.classList.toggle('hide',!box.children.length);
+}
+function camReady(){
+  const tr=camStream.getVideoTracks()[0]; let caps={}; try{ caps=tr.getCapabilities?tr.getCapabilities():{}; }catch(e){}
+  camTorch=false; $('camtorch').classList.toggle('hide',!caps.torch); $('camtorch').classList.remove('on');
+  ZOOM=zoomCaps();
+}
+async function useLens(i){
+  if(!LENSES||!LENSES[i]||!camStream) return;
+  camStream.getTracks().forEach(t=>t.stop());
+  try{
+    camStream=await navigator.mediaDevices.getUserMedia({audio:false,video:Object.assign({deviceId:{exact:LENSES[i].id}},CAM_SIZE)});
+    lensIdx=i; lsSet('mr_lens',LENSES[i].id);
+  }catch(e){
+    camStream=await navigator.mediaDevices.getUserMedia({audio:false,video:Object.assign({facingMode:{ideal:'environment'}},CAM_SIZE)});
+    lensIdx=0;
+  }
+  const v=$('camv'); v.srcObject=camStream; try{ await v.play(); }catch(e){}
+  camReady(); drawLenses();
+}
+// pinch the preview to zoom (phones whose browser allows camera zoom)
+(()=>{
+  let d0=0, z0=1;
+  const dist=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
+  const v=$('camv');
+  v.addEventListener('touchstart',e=>{ if(ZOOM&&e.touches.length===2){ d0=dist(e.touches); z0=ZOOM.now; } },{passive:true});
+  v.addEventListener('touchmove',e=>{ if(ZOOM&&d0&&e.touches.length===2){ e.preventDefault(); setZoom(+(z0*dist(e.touches)/d0).toFixed(2)); } },{passive:false});
+  v.addEventListener('touchend',()=>{ d0=0; });
+})();
 async function openCam(list, owner, rerender){
   try{
     camStream=await navigator.mediaDevices.getUserMedia({audio:false,
-      video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}}});
+      video:Object.assign({facingMode:{ideal:'environment'}},CAM_SIZE)});
   }catch(e){
-    alert('The camera is blocked for this site. In Safari tap the "aA" (or page menu) > Website Settings > Camera > Allow, then try again. You can still use "From library".');
+    alert('The camera is blocked for this site. Android (Chrome): tap the icon left of the web address > Permissions > Camera > Allow. iPhone (Safari): tap "aA" > Website Settings > Camera > Allow. Then try again. You can still use "+ From camera roll".');
     return;
   }
   camCtx={list,owner,rerender,n:0,failed:0,pend:[]};
   const v=$('camv'); v.srcObject=camStream; try{ await v.play(); }catch(e){}
-  $('camthumbs').innerHTML=''; $('camcount').textContent='0 photos'; camTorch=false;
-  const tr=camStream.getVideoTracks()[0]; let caps={}; try{ caps=tr.getCapabilities?tr.getCapabilities():{}; }catch(e){}
-  $('camtorch').classList.toggle('hide',!caps.torch); $('camtorch').classList.remove('on');
+  $('camthumbs').innerHTML=''; $('camcount').textContent='0 photos';
+  camReady();
   $('cam').classList.remove('hide'); document.body.style.overflow='hidden';
+  const cur=camStream.getVideoTracks()[0], curId=(cur.getSettings&&cur.getSettings().deviceId)||'';
+  if(LENSES===null) LENSES=await findLenses(curId);
+  lensIdx=Math.max(0,LENSES.findIndex(l=>l.id===curId));
+  drawLenses();
+  // reopen the way it was used last time
+  if(ZOOM&&ZOOM.min<1){ const z=parseFloat(lsGet('mr_zoom')); if(z&&z!==ZOOM.now) setZoom(z); }
+  else{ const wi=LENSES.findIndex(l=>l.id===lsGet('mr_lens')); if(wi>=0&&wi!==lensIdx) useLens(wi); }
 }
 function closeCam(){
   if(camStream){ camStream.getTracks().forEach(t=>t.stop()); camStream=null; }
