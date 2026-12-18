@@ -5,7 +5,7 @@ The token in the path (or an Authorization: Bearer <token> header) is the creden
 like a password. Add it in Claude as a custom connector.
 """
 import os, re, json, hmac, base64, binascii, datetime
-from . import client, boom, lease_tools, invites
+from . import client, boom, lease_tools, invites, projects
 from ..screening_calc import calc as screening_calc, record as screening_record
 
 PROTOCOL = "2025-06-18"
@@ -194,7 +194,7 @@ TOOLS = [
     {"name": "rentvine_connector_status",
      "description": "Whether the hub's Rentvine key is set and can read bills.",
      "inputSchema": {"type": "object", "properties": {}}},
-] + lease_tools.TOOLS
+] + lease_tools.TOOLS + projects.TOOLS
 
 
 def authorized(path_token, header):
@@ -219,6 +219,8 @@ def call(name, args):
     a = args or {}
     if name in lease_tools.NAMES:
         return lease_tools.call(name, a)
+    if name in projects.NAMES:
+        return projects.call(name, a)
     if name == "rentvine_create_bill":
         return client.create_bill(a)
     if name == "rentvine_create_credit":
@@ -316,7 +318,7 @@ def handle(msg):
         if method == "initialize":
             ver = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL
             result = {"protocolVersion": ver, "capabilities": {"tools": {"listChanged": False}},
-                      "serverInfo": {"name": "ds-rentvine", "title": "D&S Rentvine", "version": "1.5.0"},
+                      "serverInfo": {"name": "ds-rentvine", "title": "D&S Rentvine", "version": "1.6.0"},
                       "instructions": "Doss & Spaulding's Rentvine writes through the company API key: create and "
                                       "approve bills (never pays them), add owner credits, and attach files of any size to "
                                       "bills, leases, properties, units, work orders and applications; read BoomScreen "
