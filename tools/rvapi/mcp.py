@@ -5,7 +5,7 @@ The token in the path (or an Authorization: Bearer <token> header) is the creden
 like a password. Add it in Claude as a custom connector.
 """
 import os, re, json, hmac, base64, binascii, datetime
-from . import client, boom, lease_tools
+from . import client, boom, lease_tools, invites
 from ..screening_calc import calc as screening_calc, record as screening_record
 
 PROTOCOL = "2025-06-18"
@@ -162,6 +162,35 @@ TOOLS = [
     {"name": "boom_status",
      "description": "Whether the hub's Boom keys are set and can sign in and read applications.",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "rentvine_send_application_invite",
+     "description": "Email a Rentvine application invitation (Screening > Prospects > Send Invite) for a unit. Use it "
+                    "when the user asks to send someone a Rentvine application (not Boom). rent_amount and "
+                    "deposit_amount are for this invitation only, so a room can be offered at a different price "
+                    "(e.g. unfurnished) without touching the unit rent or the listing. deposit_amount defaults to "
+                    "rent_amount (D&S default: 1 month). List every adult applicant in invitees; each gets their "
+                    "own email and becomes a prospect. Rentvine sends its standard invite email (link expires in 7 "
+                    "days); nothing else is sent. Refuses an email that already has an open invitation to the same "
+                    "unit unless allow_resend=true. Find unit_id with the Rentvine connector (list_property_units / "
+                    "get_unit shows the room). dry_run=true returns the request without sending.",
+     "inputSchema": {"type": "object", "required": ["idempotency_key", "unit_id", "rent_amount", "invitees"],
+                     "properties": {
+                         "idempotency_key": {"type": "string", "description": "e.g. 'invite-<unit id>-<email>'. A "
+                                             "retry with the same key never sends a second invite."},
+                         "unit_id": ID, "rent_amount": MONEY,
+                         "deposit_amount": {**MONEY, "description": "Default: same as rent_amount."},
+                         "invitees": {"type": "array", "minItems": 1, "items": {
+                             "type": "object", "required": ["first_name", "last_name", "email"],
+                             "properties": {"first_name": {"type": "string"}, "last_name": {"type": "string"},
+                                            "email": {"type": "string"}}}},
+                         "application_template_id": {**ID, "description": "Leave out for the property's default "
+                                                     "template (Residential)."},
+                         "prospect_id": {**ID, "description": "Existing Rentvine prospect to attach, if any."},
+                         "allow_resend": {"type": "boolean"},
+                         "dry_run": {"type": "boolean"}}}},
+    {"name": "rentvine_list_application_invites",
+     "description": "Open Rentvine application invitations: id, name, email, unit, rent, deposit, created, expires, "
+                    "and the application id once they start it.",
+     "inputSchema": {"type": "object", "properties": {"page_size": {"type": "integer"}, "page": {"type": "integer"}}}},
     {"name": "rentvine_connector_status",
      "description": "Whether the hub's Rentvine key is set and can read bills.",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -226,6 +255,10 @@ def call(name, args):
         return boom.get(a.get("path"), a.get("params") or None)
     if name == "boom_status":
         return boom.status()
+    if name == "rentvine_send_application_invite":
+        return invites.send_invite(a)
+    if name == "rentvine_list_application_invites":
+        return invites.list_invitations(a.get("page_size") or 50, a.get("page") or 1)
     if name == "rentvine_connector_status":
         return client.status()
     raise ValueError("Unknown tool: %s" % name)
@@ -283,7 +316,7 @@ def handle(msg):
         if method == "initialize":
             ver = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL
             result = {"protocolVersion": ver, "capabilities": {"tools": {"listChanged": False}},
-                      "serverInfo": {"name": "ds-rentvine", "title": "D&S Rentvine", "version": "1.4.0"},
+                      "serverInfo": {"name": "ds-rentvine", "title": "D&S Rentvine", "version": "1.5.0"},
                       "instructions": "Doss & Spaulding's Rentvine writes through the company API key: create and "
                                       "approve bills (never pays them), add owner credits, and attach files of any size to "
                                       "bills, leases, properties, units, work orders and applications; read BoomScreen "
@@ -291,7 +324,7 @@ def handle(msg):
                                       "Screening Calculator and make a pre-decision Screening Record; manage lease pets, vehicles, occupants, "
                                       "emergency contacts and tenants, tenant birth dates and ID documents (never SSNs), "
                                       "portal invites to confirmed emails, lease charges, receipts and bank deposits, "
-                                      "recurring charges, lease creation and updates, file renames and custom fields; "
+                                      "recurring charges, lease creation and updates, Rentvine application invitations (custom rent/deposit per invite), file renames and custom fields; "
                                       "read any Rentvine path with sensitive numbers masked. Use it alongside the Rentvine "
                                       "connector, which finds the ids and shares files to portals. Always pass "
                                       "idempotency_key when creating a bill, charge, receipt, deposit, lease or recurring charge. Never treat Boom data as an "
