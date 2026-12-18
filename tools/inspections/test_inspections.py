@@ -595,6 +595,41 @@ class NewPropertyTests(unittest.TestCase):
         self.assertEqual(rev["proposal"]["source"], "answers")
 
 
+    def test_makeready_data_goes_to_rentvine_auto(self):
+        from tools.inspections import newprop
+        store.set("newprop_mode", "auto")
+        summary = {"filters": [{"size": "16x25x1", "location": "Hall ceiling"}, {"size": "20x20x1", "location": "Bedroom 1"},
+                               {"size": "14x20x1", "location": "Upstairs hall"}, {"size": "12x12x1", "location": "Bonus room"}],
+                   "water_shutoff": "Crawlspace, left of the door",
+                   "appliances": [{"id": "range", "name": "Range", "type": "Stove", "none": False, "brand": "GE",
+                                   "model": "JB645", "serial": "", "fuel": "Gas"},
+                                  {"id": "microwave", "name": "Microwave", "type": "Microwave", "none": True},
+                                  {"id": "hvac_in", "name": "Air handler", "type": "Furnace", "none": False,
+                                   "brand": "Goodman", "model": "AVPTC", "serial": "", "fuel": "Heat pump"}]}
+        blank = {n: (str(i), "5", "") for i, n in enumerate(newprop.FIELDS)}
+        sends = []
+        with mock.patch.object(newprop.rv, "configured", return_value=True), \
+             mock.patch.object(newprop, "unit_for", return_value=("50", "77", "1904 Hardie St")) as uf, \
+             mock.patch.object(newprop, "unit_fields", return_value=blank), \
+             mock.patch.object(newprop, "unit_appliances", return_value=[]), \
+             mock.patch.object(newprop.rv, "_send", side_effect=lambda m, p, b: sends.append((p, b)) or (200, {})):
+            rev = newprop.from_makeready("j1", "1904 Hardie St, Greensboro", "2026-12-18T17:00:00+00:00", summary, "Brooks")
+        uf.assert_called_once_with({"address": "1904 Hardie St"})
+        self.assertEqual(rev["status"], "applied", rev)
+        fields = sends[0][1]
+        self.assertEqual(fields[blank["Filter 4 Size"][0]], "12x12x1")          # 4th filter slot (Dec 2026)
+        self.assertEqual(fields[blank["Water Shutoff Location"][0]], "Crawlspace, left of the door")
+        apps = [b for p, b in sends[1:]]
+        self.assertEqual(len(apps), 2)                                            # microwave was "none in unit"
+        self.assertEqual(apps[0]["applianceTypeID"], "11")
+        self.assertEqual(apps[0]["description"], "Gas")
+        self.assertEqual(apps[1]["applianceTypeID"], "7")                         # heat pump air handler = HVAC
+        self.assertEqual(apps[1]["description"], "Heat pump")
+        with mock.patch.object(newprop.rv, "configured", return_value=True), \
+             mock.patch.object(newprop, "unit_for", return_value=(None, None, None)):
+            self.assertEqual(newprop.from_makeready("j2", "9 Nowhere Ln", "", summary)["status"], "failed")
+
+
 class AppointmentTests(unittest.TestCase):
     FACTS_NO_PETS = {"tenants": [{"name": "Pat Doe", "phone": "336-555-0101", "email": "pat@x.com"},
                                  {"name": "Sam Roe", "phone": "336-555-0102", "email": ""}],

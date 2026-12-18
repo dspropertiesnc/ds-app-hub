@@ -27,8 +27,8 @@ TEMPLATE_RX = re.compile(r"new\s+(vacant|occupied)\s+property", re.I)
 PDF_WAIT_HOURS = int(os.getenv("NEWPROP_PDF_WAIT_HOURS", "48"))
 MODEL = claude_model.configured("INSPECTIONS_EXTRACT_MODEL", "INSPECTIONS_CHAT_MODEL")  # None = newest Sonnet
 UNIT_FIELD_OBJECT = 6          # custom-field object type for units
-FIELDS = ["Filter 1 Size", "Filter 1 Location", "Filter 2 Size", "Filter 2 Location", "Filter 3 Size",
-          "Filter 3 Location", "Water Shutoff Location"]
+FILTER_SLOTS = (1, 2, 3, 4)    # Filter 4 Size / Location added Dec 2026 (the Make-Ready captures up to 4)
+FIELDS = [n for i in FILTER_SLOTS for n in ("Filter %d Size" % i, "Filter %d Location" % i)] + ["Water Shutoff Location"]
 APPLIANCE_TYPES = {2: "Dryer", 3: "Washer", 4: "Washer Dryer Combo", 5: "Dishwasher", 6: "Garbage Disposal",
                    7: "HVAC", 8: "Microwave", 9: "Oven", 10: "Refrigerator", 11: "Stove", 12: "Sump Pump",
                    13: "Water Heater", 14: "Other", 15: "Furnace", 16: "Central Air Conditioning",
@@ -272,7 +272,7 @@ def _norm(v):
 
 
 def _fuel_text(f):
-    return {"gas": "Gas", "electric": "Electric"}.get((f or "").lower(), "")
+    return {"gas": "Gas", "electric": "Electric", "heat pump": "Heat pump"}.get((f or "").lower(), "")
 
 
 def _type_id(name):
@@ -341,8 +341,8 @@ def _match_filters(found, current):
     same place), whatever order staff entered them in. Unpaired filters go into empty slots, known sizes first.
     Returns {slot number: filter}."""
     slots = {i: {"size": current.get("Filter %d Size" % i, ""), "location": current.get("Filter %d Location" % i, "")}
-             for i in (1, 2, 3)}
-    pairs, free = {}, [i for i in (1, 2, 3)]
+             for i in FILTER_SLOTS}
+    pairs, free = {}, list(FILTER_SLOTS)
     scored = []
     for fi, f in enumerate(found):
         for i, sl in slots.items():
@@ -378,7 +378,7 @@ def propose(extracted, current_fields, current_appliances):
              for f in (extracted.get("filters") or []) if (f.get("size") or f.get("location"))]
     pairs, leftover = _match_filters(found, cur)
     fields = []
-    for i in (1, 2, 3):
+    for i in FILTER_SLOTS:
         f = pairs.get(i)
         if not f:
             continue
@@ -395,7 +395,7 @@ def propose(extracted, current_fields, current_appliances):
         fields.append(item)
     notes = extracted.get("notes") or ""
     if leftover:
-        notes = (notes + " " if notes else "") + "More than 3 filters in the report; not placed: %s." % "; ".join(
+        notes = (notes + " " if notes else "") + "More than %d filters in the report; not placed: %%s." % len(FILTER_SLOTS) % "; ".join(
             " ".join(x for x in (f["size"], f["location"]) if x) for f in leftover)
     apps, used = [], set()
     for a in extracted.get("appliances") or []:
@@ -547,6 +547,59 @@ def process(insp_row, force=False):
     return store.newprop_for(iid)
 
 
+def auto_apply(rev):
+    """Auto mode: fill blank fields and add or complete appliances; anything that would overwrite a value
+    already in Rentvine stays for review."""
+    safe = {"fields": [{"field": f["field"]} for f in rev["proposal"]["fields"] if f["action"] == "set"],
+            "appliances": [{"index": i} for i, a in enumerate(rev["proposal"]["appliances"])
+                           if a["action"] in ("create", "update")]}
+    res = {"written": [], "errors": [], "status": "applied"}
+    if safe["fields"] or safe["appliances"]:
+        res = apply(rev, only=safe, author="auto")
+        left = [f for f in rev["proposal"]["fields"] if f["action"] == "replace"]
+        if left and res["status"] != "failed":
+            store.update_newprop(rev["inspection_id"], status="partial")
+    return res
+
+
+def from_makeready(job, address, completed, summary, author=""):
+    """A completed Make-Ready Inspection (DS Tools): its typed unit data -> the same Rentvine proposal as a
+    RentCheck new-property report, then applied like the setting says (auto = blanks filled right away)."""
+    iid = "mr-%s" % job
+    street = (address or "").split(",")[0].strip()
+    base = {"inspection_id": iid, "address": address, "template": "Make-Ready Inspection (DS Tools)",
+            "completed": (completed or "")[:10], "url": "/makeready/"}
+    m = mode()
+    if m == "off":
+        return {"status": "off", "detail": "Rentvine data entry is switched off in Inspections > Automation."}
+    if not rv.configured():
+        return {"status": "failed", "detail": "Rentvine isn't connected"}
+    property_id, unit_id, _ = unit_for({"address": street})
+    if not unit_id:
+        store.save_newprop(dict(base, status="failed", detail="No Rentvine unit matches '%s'" % street))
+        return store.newprop_for(iid)
+    appl = []
+    for a in summary.get("appliances") or []:
+        if a.get("none") or not (a.get("model") or a.get("brand") or a.get("serial") or a.get("fuel")):
+            continue
+        typ = "HVAC" if (a["type"] == "Furnace" and (a.get("fuel") or "").lower() == "heat pump") else a["type"]
+        appl.append({"type": typ, "brand": a.get("brand") or "", "model": a.get("model") or "",
+                     "serial": a.get("serial") or "", "fuel": (a.get("fuel") or "").lower(),
+                     "evidence": "Make-Ready label photo", "confidence": "high" if a.get("model") else "low"})
+    extracted = {"filters": summary.get("filters") or [], "water_shutoff": summary.get("water_shutoff") or "",
+                 "appliances": appl, "notes": ""}
+    proposal = propose(extracted, unit_fields(unit_id), unit_appliances(property_id, unit_id))
+    proposal["source"], proposal["source_detail"] = "makeready", "Typed in the Make-Ready Inspection by %s" % (author or "the inspector")
+    store.save_newprop(dict(base, unit_id=unit_id, property_id=property_id, status="pending", proposal=proposal,
+                            detail=proposal["source_detail"]))
+    rev = store.newprop_for(iid)
+    if m == "auto":
+        res = auto_apply(rev)
+        store.log("newprop", "%s: Make-Ready data, wrote %d item%s to Rentvine" % (
+            address, len(res["written"]), "" if len(res["written"]) == 1 else "s"), ok=not res["errors"], ref=iid)
+    return store.newprop_for(iid)
+
+
 def run(days=14):
     """Hourly: find completed new-property inspections and build proposals; in auto mode apply the safe part."""
     m = mode()
@@ -574,16 +627,7 @@ def run(days=14):
             if rev and rev["status"] == "pending":
                 built += 1
                 if m == "auto":
-                    safe = {"fields": [{"field": f["field"]} for f in rev["proposal"]["fields"]
-                                       if f["action"] == "set"],
-                            "appliances": [{"index": i} for i, a in enumerate(rev["proposal"]["appliances"])
-                                           if a["action"] in ("create", "update")]}
-                    if safe["fields"] or safe["appliances"]:
-                        res = apply(rev, only=safe, author="auto")
-                        applied += len(res["written"])
-                        left = [f for f in rev["proposal"]["fields"] if f["action"] == "replace"]
-                        if left and res["status"] != "failed":
-                            store.update_newprop(rev["inspection_id"], status="partial")
+                    applied += len(auto_apply(rev)["written"])
         except Exception as e:
             errors.append("%s: %s" % ((r.get("property") or {}).get("address"), e))
             store.save_newprop({"inspection_id": r.get("id"), "address": (r.get("property") or {}).get("address")
