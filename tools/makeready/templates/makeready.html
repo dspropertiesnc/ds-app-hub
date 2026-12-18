@@ -337,7 +337,7 @@
 
 <div id="cam" class="cam hide">
   <video id="camv" playsinline muted autoplay></video>
-  <div class="camtop"><span id="camcount">0 photos</span><span><button id="camnative" type="button">Phone camera</button> <button id="camtorch" type="button" class="hide">Light</button></span></div>
+  <div class="camtop"><span id="camcount">0 photos</span><button id="camtorch" type="button" class="hide">Light</button></div>
   <div class="camlens hide" id="camlens"></div>
   <div class="cambar">
     <div class="camthumbs" id="camthumbs"></div>
@@ -510,14 +510,12 @@ function photoBox(list, owner, rerender){
     if(failed) alert(failed+' photo'+(failed>1?'s':'')+' did not upload. Check your signal and add '+(failed>1?'them':'it')+' again.');
   };
   inp.addEventListener('change',onFiles);
-  // the phone's own camera app (has its 0.5x lens); one photo per trip
-  const camIn=document.createElement('input'); camIn.type='file'; camIn.accept='image/*'; camIn.setAttribute('capture','environment');
-  camIn.style.display='none'; camIn.addEventListener('change',onFiles); w.appendChild(camIn);
+
   if(CAM_OK){
     // The in-page camera stays open for as many shots as you need (no reload between photos).
     const cb=document.createElement('button'); cb.type='button'; cb.className='addph'; cb.textContent='\u{1F4F7} Take photos';
-    cb.onclick=()=>openCam(list,owner,rerender,camIn);
-    const lib=document.createElement('label'); lib.className='addph lib'; lib.textContent='+ From library'; lib.setAttribute('for',iid);
+    cb.onclick=()=>openCam(list,owner,rerender);
+    const lib=document.createElement('label'); lib.className='addph lib'; lib.textContent='+ From camera roll (pick several)'; lib.setAttribute('for',iid);
     btns.appendChild(cb); btns.appendChild(lib);
   }else{
     const lab=document.createElement('label'); lab.className='addph'; lab.textContent='+ Add photo'; lab.setAttribute('for',iid);
@@ -560,9 +558,9 @@ let camStream=null, camCtx=null, camTorch=false;
       buttons, and pinching the preview zooms on any phone that allows it.
    2. Separate lenses: iPhones name them ("Back Ultra Wide Camera"), so they get .5x / 1x / 2x. Android lists them as
       "camera2 2, facing back" with no hint which is which, so they get 1x / Lens 2 / Lens 3 to try.
-   3. "Phone camera" always works: it opens the phone's own camera app (0.5x included), one photo at a time. */
+   3. No lens buttons? Shoot in the phone's camera app at 0.5x, then "+ From camera roll" takes several at once. */
 const CAM_SIZE={width:{ideal:3840},height:{ideal:2160}};
-let LENSES=null, lensIdx=0, ZOOM=null, camInput=null;
+let LENSES=null, lensIdx=0, ZOOM=null;
 function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
 function lsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
 async function findLenses(curId){
@@ -626,14 +624,12 @@ async function useLens(i){
   v.addEventListener('touchmove',e=>{ if(ZOOM&&d0&&e.touches.length===2){ e.preventDefault(); setZoom(+(z0*dist(e.touches)/d0).toFixed(2)); } },{passive:false});
   v.addEventListener('touchend',()=>{ d0=0; });
 })();
-$('camnative').onclick=()=>{ const inp=camInput; closeCam(); if(inp) inp.click(); };
-async function openCam(list, owner, rerender, input){
-  camInput=input||null;
+async function openCam(list, owner, rerender){
   try{
     camStream=await navigator.mediaDevices.getUserMedia({audio:false,
       video:Object.assign({facingMode:{ideal:'environment'}},CAM_SIZE)});
   }catch(e){
-    alert('The camera is blocked for this site. In Safari tap the "aA" (or page menu) > Website Settings > Camera > Allow, then try again. You can still use "From library".');
+    alert('The camera is blocked for this site. Android (Chrome): tap the icon left of the web address > Permissions > Camera > Allow. iPhone (Safari): tap "aA" > Website Settings > Camera > Allow. Then try again. You can still use "+ From camera roll".');
     return;
   }
   camCtx={list,owner,rerender,n:0,failed:0,pend:[]};
