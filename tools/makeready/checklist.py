@@ -433,7 +433,9 @@ SECTIONS = [
     ]},
 
     {"id": "exterior", "zone": "Exterior", "name": "Building Exterior", "overview": True, "items": [
-        I("Roof: no missing, lifted or damaged shingles (from the ground)", "Look for missing tabs, sagging lines, debris.", "Roof repair: replace missing/damaged shingles.", EXT),
+        I("Roof from the ground: no popped, lifted or missing shingles, punctures, heavy moss, limbs or debris buildup",
+          "Walk all 4 sides and look up at every roof face, including porch and garage roofs. Flag popped nails or lifted, curled or missing shingles; holes or punctures; heavy moss; large limbs on the roof; piles of leaves or debris in the valleys and behind the chimney; sagging lines. Take a photo of anything you flag and note which side of the house.",
+          "Roof repair: remove limbs and debris, clear moss, replace popped/missing/damaged shingles and repair punctures (sides noted).", EXT),
         I("Gutters clean; downspouts drain away from the foundation", "Plants growing out, overflow streaks, extensions missing.",
           "Clean gutters; install/repair downspout extensions.", EXT),
         I("Siding, trim, soffit & fascia sound, no rot or holes", "Loose boards, holes, flaking paint, wasp nests.", "Repair siding/trim/soffit/fascia; remove nests.", EXT),
@@ -453,7 +455,9 @@ SECTIONS = [
 
     {"id": "shed", "zone": "Exterior", "name": "Shed / Outbuilding", "when": "shed", "overview": True, "items": [
         I("Door operates and latches/locks", "No dragging; latch or lock holds.", "Repair shed door/latch.", HANDY),
-        I("Roof and walls sound; empty", "No leaks, nothing left inside.", "Repair shed; clean out contents.", EXT),
+        I("Shed roof: no missing or damaged shingles/panels, punctures, heavy moss or debris", "Look at the roof from the ground and the ceiling from inside for daylight or water stains.",
+          "Repair shed roof; clear moss and debris.", EXT),
+        I("Walls sound; empty", "No rot or holes; nothing left inside.", "Repair shed walls; clean out contents.", EXT),
     ]},
 
     {"id": "grounds", "zone": "Exterior", "name": "Grounds", "overview": True, "items": [
