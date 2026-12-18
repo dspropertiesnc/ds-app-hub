@@ -80,6 +80,9 @@ def missing(state):
                     out.append({"sec": si, "room": sec["name"], "what": "Tenant charge needs a photo: " + it["label"]})
                 elif not (has_note or has_photo):
                     out.append({"sec": si, "room": sec["name"], "what": "Needs a note or photo: " + it["label"]})
+        for d in sec.get("data") or []:
+            for what in CL.data_missing(d, state.get("unit")):
+                out.append({"sec": si, "room": sec["name"], "what": what})
         for c in custom.get(sec["id"], []) or []:
             if not (c.get("task") or "").strip():
                 out.append({"sec": si, "room": sec["name"], "what": "Added item has no description"})

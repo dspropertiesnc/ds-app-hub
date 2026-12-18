@@ -119,6 +119,18 @@
   .qrow{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:13px;font-weight:600}
   .req{color:var(--flag);font-size:11.5px;font-weight:600;margin-top:6px}
   .ovw{background:#fff;border:1.5px dashed var(--accent);border-radius:12px;padding:12px;margin-top:10px}
+  .dblk{background:#fbf8f2;border:1px solid #e6dcc8;border-radius:12px;padding:12px;margin-top:10px}
+  .dblk.ok{border-color:#b9d8c2;background:#f4faf6}
+  .dblk .row2{display:grid;grid-template-columns:1fr 1.4fr 34px;gap:6px;margin-top:6px;align-items:center}
+  .dblk .row3{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+  .dblk input[type=text]{padding:10px;font-size:15px}
+  .dblk .lab{font-size:11.5px;font-weight:700;color:var(--gray);margin-top:8px}
+  .dblk .x{border:0;background:none;font-size:22px;color:#999}
+  .dblk .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .dblk .chips button{border:1px solid var(--line);background:#fff;border-radius:18px;padding:7px 12px;font-size:13px;font-weight:600;color:#555}
+  .dblk .chips button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .dblk .readmsg{font-size:12.5px;margin-top:6px;color:var(--gray)}
+  .dblk .add{border:1px dashed var(--accent);background:#fff;color:var(--accent-dark);border-radius:9px;padding:8px 12px;font-weight:700;font-size:13px;margin-top:8px}
   .ovw.ok{border-style:solid;border-color:var(--ok)}
   .ovw .ilabel{font-size:14px}
   .ts{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.55);color:#fff;font-size:9px;text-align:center;padding:1px 0}
@@ -173,6 +185,21 @@
   .camshot:active{transform:scale(.94)}
   .camdone{flex:1;text-align:right}
   .camdone button{background:var(--accent);color:#fff;border:0;border-radius:11px;padding:12px 18px;font-size:15px;font-weight:700}
+  /* Landscape: the shutter column stays on the charging-port edge of the phone (right or left). */
+  .cam.land{flex-direction:row}
+  .cam.land.port-left{flex-direction:row-reverse}
+  .cam.land video{height:100%;width:auto;flex:1;min-width:0}
+  .cam.land .cambar{flex-direction:column;justify-content:space-between;width:104px;height:100%;padding:12px 10px calc(12px + env(safe-area-inset-bottom));
+    padding-right:max(10px, env(safe-area-inset-right));padding-left:max(10px, env(safe-area-inset-left))}
+  .cam.land .camthumbs{flex-direction:column;flex:0 0 auto;max-height:28%;align-items:center;overflow:hidden;min-height:0}
+  .cam.land .camdone{flex:0 0 auto;text-align:center}
+  .cam.land .camdone button{padding:10px 12px}
+  .cam.land .camtop{right:104px}
+  .cam.land.port-left .camtop{left:104px;right:0}
+  .cam.land .camlens{left:auto;right:116px;bottom:auto;top:50%;transform:translateY(-50%);flex-direction:column}
+  .cam.land.port-left .camlens{right:auto;left:116px}
+  .camfocus{position:absolute;width:70px;height:70px;margin:-35px 0 0 -35px;border:2px solid #ffd54a;border-radius:8px;pointer-events:none;opacity:0;transition:opacity .4s}
+  .camfocus.go{opacity:1;transition:none}
   .camflash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .18s;z-index:51}
   .camflash.go{opacity:.7;transition:none}
   .cam.hide,.sheetbg.hide{display:none}
@@ -273,6 +300,7 @@
 <section id="v-done" class="hide">
   <h2 style="font-size:18px;margin:6px 0 0" id="doneaddr"></h2>
   <div class="stamp" id="donestamp"></div>
+  <div class="dblk" id="filecard" style="margin-top:12px"></div>
   <div class="tabs">
     <button data-tab="sow" class="on">Scope of Work</button>
     <button data-tab="fu">Follow-up</button>
@@ -339,6 +367,7 @@
   <video id="camv" playsinline muted autoplay></video>
   <div class="camtop"><span id="camcount">0 photos</span><button id="camtorch" type="button" class="hide">Light</button></div>
   <div class="camlens hide" id="camlens"></div>
+  <div class="camfocus" id="camfocus"></div>
   <div class="cambar">
     <div class="camthumbs" id="camthumbs"></div>
     <button class="camshot" id="camshot" type="button" aria-label="Take photo"></button>
@@ -358,7 +387,7 @@ function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,
 function newId(n){ let u=(crypto.randomUUID?crypto.randomUUID():'').replace(/[^0-9a-f]/g,''); while(u.length<n)u+=Math.floor(Math.random()*16).toString(16); return u.slice(0,n); }
 function blank(){ const pr={}; PROFILE.forEach(p=>pr[p.key]=p.default);
   return {v:2, job:newId(32), address:'', inspector:'', access:'', profile:pr, sections:null, marks:{}, overview:{},
-          custom:{}, addenda:[], supplies:[], idx:0, extra:'', started:false, createdAt:null, completedAt:null}; }
+          custom:{}, addenda:[], supplies:[], unit:{filters:[],appl:{}}, idx:0, extra:'', started:false, createdAt:null, completedAt:null}; }
 
 let state=blank(), pm={}, pending=0, view='home', dirty=false, saveTimer=null, syncing=false;
 function me(){ return ($('me').value||'').trim(); }
@@ -414,6 +443,7 @@ async function openJob(job){
     const r=await fetch('api/load/'+job); const j=await r.json(); if(!r.ok) throw new Error(j.error);
     state=Object.assign(blank(), j.state); pm=j.photoMeta||{};
     ['marks','overview','custom'].forEach(k=>{ state[k]=state[k]||{}; }); state.addenda=state.addenda||[]; state.supplies=state.supplies||[];
+    state.unit=state.unit||{}; state.unit.filters=state.unit.filters||[]; state.unit.appl=state.unit.appl||{};
     try{ localStorage.setItem(LS, JSON.stringify(Object.assign({},state,{_view:view,_dirty:false}))); }catch(e){}
     if(state.completedAt) openDone(); else if(state.sections&&state.sections.length){ show('walk'); renderWalk(); } else { fillSetup(); show('setup'); }
   }catch(e){ alert('Could not open that inspection: '+e.message); }
@@ -615,6 +645,31 @@ async function useLens(i){
   const v=$('camv'); v.srcObject=camStream; try{ await v.play(); }catch(e){}
   camReady(); drawLenses();
 }
+// Landscape layout: keep the shutter on the charging-port edge. screen.orientation.angle 90 (or the older
+// window.orientation 90) means the phone was turned counterclockwise, so the port is on the right.
+function camLayout(){
+  const c=$('cam'); if(!c) return;
+  const land=window.innerWidth>window.innerHeight;
+  let ang=(screen.orientation&&typeof screen.orientation.angle==='number')?screen.orientation.angle:(typeof window.orientation==='number'?window.orientation:90);
+  ang=((ang%360)+360)%360;
+  c.classList.toggle('land',land); c.classList.toggle('port-left',land&&ang===270);
+}
+window.addEventListener('resize',camLayout);
+if(screen.orientation&&screen.orientation.addEventListener) screen.orientation.addEventListener('change',camLayout);
+window.addEventListener('orientationchange',()=>setTimeout(camLayout,150));
+// Tap to focus where the phone's browser allows it (most Android phones with Chrome); a short ring shows where.
+async function focusAt(e){
+  if(!camStream) return;
+  const tr=camStream.getVideoTracks()[0]; let caps={}; try{ caps=tr.getCapabilities?tr.getCapabilities():{}; }catch(_){}
+  const modes=caps.focusMode||[]; if(!modes.length) return;
+  const v=$('camv'), r=v.getBoundingClientRect();
+  const x=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)), y=Math.min(1,Math.max(0,(e.clientY-r.top)/r.height));
+  const f=$('camfocus'); f.style.left=e.clientX+'px'; f.style.top=e.clientY+'px'; f.classList.add('go'); setTimeout(()=>f.classList.remove('go'),700);
+  const mode=modes.includes('single-shot')?'single-shot':(modes.includes('continuous')?'continuous':modes[0]);
+  try{ await tr.applyConstraints({advanced:[{pointsOfInterest:[{x,y}],focusMode:mode}]}); }
+  catch(_){ try{ await tr.applyConstraints({advanced:[{focusMode:mode}]}); }catch(__){} }
+}
+$('camv').addEventListener('click',focusAt);
 // pinch the preview to zoom (phones whose browser allows camera zoom)
 (()=>{
   let d0=0, z0=1;
@@ -636,7 +691,7 @@ async function openCam(list, owner, rerender){
   const v=$('camv'); v.srcObject=camStream; try{ await v.play(); }catch(e){}
   $('camthumbs').innerHTML=''; $('camcount').textContent='0 photos';
   camReady();
-  $('cam').classList.remove('hide'); document.body.style.overflow='hidden';
+  $('cam').classList.remove('hide'); document.body.style.overflow='hidden'; camLayout();
   const cur=camStream.getVideoTracks()[0], curId=(cur.getSettings&&cur.getSettings().deviceId)||'';
   if(LENSES===null) LENSES=await findLenses(curId);
   lensIdx=Math.max(0,LENSES.findIndex(l=>l.id===curId));
@@ -779,6 +834,7 @@ function renderWalk(){
     b.innerHTML='<div class="ilabel">Room photo'+(list.length?' ✓':' (required)')+'</div><div class="ihint">Stand in the doorway and get the whole area. Add more angles if anything is damaged. This is the move-out record.</div>';
     b.appendChild(photoBox(list,'ov_'+s.id,renderWalk)); ov.appendChild(b);
   }
+  (s.data||[]).forEach(d=>ov.appendChild(dataEl(d)));
   const box=$('items'); box.innerHTML='';
   s.items.forEach(it=>box.appendChild(itemEl(it)));
   const cb=$('customs'); cb.innerHTML='';
@@ -825,6 +881,87 @@ function itemEl(it){
   }
   return d;
 }
+/* ---------- unit data (goes into Rentvine on Complete) ---------- */
+function unitData(){ const u=state.unit||(state.unit={}); u.filters=u.filters||[]; u.appl=u.appl||{}; return u; }
+function dataMissing(d){
+  const u=unitData();
+  if(d.kind==='filters'){ const rows=u.filters.filter(f=>(f.size||'').trim()||(f.location||'').trim());
+    if(!rows.length) return ['HVAC filter size and location'];
+    return rows.map((f,i)=>((f.size||'').trim()&&(f.location||'').trim())?null:('Filter '+(i+1)+': '+(!(f.size||'').trim()?'size':'location'))).filter(Boolean); }
+  if(d.kind==='text'){ const v=(u[d.id]||{}).v||''; return v.trim()?[]:[d.name]; }
+  const a=u.appl[d.id]||{}; if(a.none) return [];
+  const out=[]; if(!((a.model||'').trim()||a.noplate)) out.push(d.name+' model number (photo the label, or tick none in unit / can\'t read it)');
+  if(d.fuel&&!a.fuel) out.push(d.name+': gas or electric'); return out;
+}
+function inp(val, ph, on){ const i=document.createElement('input'); i.type='text'; i.value=val||''; i.placeholder=ph||'';
+  i.autocapitalize='characters'; i.addEventListener('input',()=>{ on(i.value); save(); }); i.addEventListener('blur',()=>{ renderJumpOnly(); }); return i; }
+function lab(t){ const l=document.createElement('div'); l.className='lab'; l.textContent=t; return l; }
+function dataEl(d){
+  const u=unitData(), w=document.createElement('div');
+  w.className='dblk'+(dataMissing(d).length?'':' ok');
+  const head=(t,h)=>{ w.innerHTML='<div class="ilabel">'+esc(t)+(dataMissing(d).length?'':' ✓')+'</div><div class="ihint">'+esc(h)+'</div>'; };
+  if(d.kind==='filters'){
+    head(d.name,'Every filter in the unit: size off the filter frame (e.g. 16x25x1) and where it goes. Saved to Rentvine.');
+    if(!u.filters.length) u.filters.push({size:'',location:''});
+    u.filters.forEach((f,i)=>{ const r=document.createElement('div'); r.className='row2';
+      r.appendChild(inp(f.size,'Size 16x25x1',v=>{ f.size=v; }));
+      const loc=inp(f.location,'Where, e.g. hall ceiling return',v=>{ f.location=v; }); loc.autocapitalize='sentences'; r.appendChild(loc);
+      const x=document.createElement('button'); x.type='button'; x.className='x'; x.textContent='×'; x.setAttribute('aria-label','Remove filter');
+      x.onclick=()=>{ u.filters.splice(i,1); save(); renderWalk(); }; r.appendChild(x); w.appendChild(r); });
+    if(u.filters.length<(d.max||4)){ const b=document.createElement('button'); b.type='button'; b.className='add'; b.textContent='+ Another filter';
+      b.onclick=()=>{ u.filters.push({size:'',location:''}); save(); renderWalk(); }; w.appendChild(b); }
+    return w;
+  }
+  if(d.kind==='text'){
+    const t=u[d.id]||(u[d.id]={v:'',p:[]}); t.p=t.p||[];
+    head(d.name,'Saved to Rentvine. Add a photo so the next person can find it.');
+    const i=inp(t.v,d.placeholder||'',v=>{ t.v=v; }); i.autocapitalize='sentences'; i.style.marginTop='8px'; w.appendChild(i);
+    if(d.photo) w.appendChild(photoBox(t.p,'d_'+d.id,renderWalk));
+    return w;
+  }
+  // appliance
+  const a=u.appl[d.id]||(u.appl[d.id]={none:false,noplate:false,brand:'',model:'',serial:'',fuel:'',p:[]}); a.p=a.p||[];
+  head(d.name,a.none?'Marked: none in this unit.':'Photo the data plate (inside the door, on the back or side, or behind the kick panel). The model and serial fill in from the photo; fix anything it misreads.');
+  const chips=document.createElement('div'); chips.className='chips';
+  const chip=(txt,on,fn)=>{ const b=document.createElement('button'); b.type='button'; b.textContent=txt; b.className=on?'on':''; b.onclick=fn; chips.appendChild(b); };
+  chip('None in this unit',a.none,()=>{ a.none=!a.none; save(); renderWalk(); });
+  if(!a.none) chip('Can\'t read the label',a.noplate,()=>{ a.noplate=!a.noplate; save(); renderWalk(); });
+  w.appendChild(chips);
+  if(a.none) return w;
+  const pb=photoBox(a.p,'a_'+d.id,()=>{ if(a.p.length&&a.readFor!==a.p[a.p.length-1]) readPlate(d,a); renderWalk(); });
+  w.appendChild(pb);
+  const msg=document.createElement('div'); msg.className='readmsg'; msg.id='rm_'+d.id; msg.textContent=a.readMsg||''; w.appendChild(msg);
+  const g=document.createElement('div'); g.className='row3';
+  const cell=(t,el)=>{ const c=document.createElement('div'); c.appendChild(lab(t)); c.appendChild(el); g.appendChild(c); };
+  cell('Brand',inp(a.brand,'Brand',v=>{ a.brand=v; }));
+  cell('Model #',inp(a.model,'Model number',v=>{ a.model=v; }));
+  cell('Serial #',inp(a.serial,'Serial number',v=>{ a.serial=v; }));
+  w.appendChild(g);
+  if(d.fuel){ w.appendChild(lab('Fuel (goes on the rental listing)')); const fc=document.createElement('div'); fc.className='chips'; fc.style.marginTop='4px';
+    d.fuel.forEach(f=>{ const b=document.createElement('button'); b.type='button'; b.textContent=f; b.className=a.fuel===f?'on':'';
+      b.onclick=()=>{ a.fuel=(a.fuel===f?'':f); save(); renderWalk(); }; fc.appendChild(b); }); w.appendChild(fc); }
+  if(a.p.length){ const rb=document.createElement('button'); rb.type='button'; rb.className='add'; rb.textContent='Read the label again';
+    rb.onclick=()=>readPlate(d,a,true); w.appendChild(rb); }
+  return w;
+}
+async function readPlate(d,a,force){
+  const last=a.p[a.p.length-1]; if(!last) return;
+  a.readFor=last; a.readMsg='Reading the label…'; const m=$('rm_'+d.id); if(m) m.textContent=a.readMsg;
+  try{
+    const r=await fetch('api/plate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job:state.job,photos:a.p,name:d.name})});
+    const j=await r.json(); if(!r.ok) throw new Error(j.error||'failed');
+    if(j.readable===false){ a.readMsg='Couldn\'t read a label in that photo. Get closer, avoid glare, and try another.'; }
+    else{
+      const fill=(k,v)=>{ if(v&&(force||!(a[k]||'').trim())) a[k]=v; };
+      fill('brand',j.brand); fill('model',j.model); fill('serial',j.serial);
+      const fu={gas:'Gas',electric:'Electric','heat pump':'Heat pump'}[(j.fuel||'').toLowerCase()];
+      if(d.fuel&&fu&&d.fuel.includes(fu)&&(force||!a.fuel)) a.fuel=fu;
+      if(a.model) a.noplate=false;
+      a.readMsg='Read from the label'+(j.note?': '+j.note:'. Check it matches.');
+    }
+  }catch(e){ a.readMsg='Couldn\'t read it ('+e.message+'). Type the numbers in.'; }
+  save(); renderWalk();
+}
 function renderJumpOnly(){ /* keep the "left" counts fresh without redrawing the textarea being typed in */
   const jp=$('jump'); const miss=missingList();
   [...jp.options].forEach((o,i)=>{ const n=miss.filter(m=>m.sec===i).length; const sec=state.sections[i]; o.textContent=(n?'• ':'✓ ')+sec.name+(n?'  ('+n+' left)':''); });
@@ -853,6 +990,7 @@ function missingList(){
   const out=[];
   (state.sections||[]).forEach((sec,si)=>{
     if(sec.overview && !(state.overview[sec.id]||[]).length) out.push({sec:si,room:sec.name,what:'Room photo'});
+    (sec.data||[]).forEach(d=>dataMissing(d).forEach(w=>out.push({sec:si,room:sec.name,what:w})));
     sec.items.forEach(it=>{ if(covered(it)) return; const m=state.marks[it.key]||{};
       if(!m.s) out.push({sec:si,room:sec.name,what:'Not checked: '+it.label});
       else if(m.s==='flag'){ const note=!!(m.n||'').trim(), pic=!!(m.p||[]).length;
@@ -891,8 +1029,39 @@ $('completebtn').onclick=async()=>{
 
 /* ---------- complete: scope, follow-up, added items ---------- */
 let fuTimer=null, tab='sow';
+let fileTimer=null, filePolls=0;
+function renderFiled(){
+  const c=$('filecard'), f=state.filed;
+  const link='<a href="report/'+state.job+'" target="_blank">Open the inspection report</a>';
+  if(!f){
+    const old=state.completedAt&&(Date.now()-new Date(state.completedAt))>5*60000;
+    c.className='dblk'; c.innerHTML=old?'<div class="ilabel">Report not filed yet</div><div class="ihint">'+link+' · <a href="#" id="refile">File it now</a> (PDF to signed@ for Drive, unit data into Rentvine)</div>'
+      :'<div class="ilabel">Filing the report…</div><div class="ihint">The PDF is going to signed@ for Drive and the unit data into Rentvine. '+link+'</div>';
+    if(!old) return;
+  }else{
+  const ok=!f.errors||!f.errors.length, rv=f.rentvine||{};
+  const rvTxt=rv.written&&rv.written.length?('Rentvine: '+rv.written.length+' item'+(rv.written.length===1?'':'s')+' entered.'):
+    (rv.status==='partial'?'Rentvine: some values differ from what\'s there; they wait for review in Inspections > Automation.':
+    (rv.status==='off'?'Rentvine entry is switched off.':(rv.status==='pending'?'Rentvine: waiting for review in Inspections > Automation.':'Rentvine: nothing new to enter.')));
+  c.className='dblk'+(ok?' ok':'');
+  c.innerHTML='<div class="ilabel">'+(ok?'Report filed ✓':'Filing needs attention')+'</div><div class="ihint">'+
+    (f.emailed_to?'Emailed to '+esc(f.emailed_to.join(', '))+' to save in Drive (Work Orders, Inspections). ':'')+esc(rvTxt)+'</div>'+
+    (ok?'':'<div class="warn" style="margin-top:6px">'+esc(f.errors.join(' | '))+'</div>')+
+    '<div class="ihint" style="margin-top:6px">'+link+' · <a href="#" id="refile">Send it again</a></div>';
+  }
+  $('refile').onclick=async e=>{ e.preventDefault(); $('refile').textContent='Sending…';
+    try{ const r=await fetch('api/file/'+state.job,{method:'POST'}); const j=await r.json(); if(!r.ok) throw new Error(j.error||'failed'); state.filed=j; renderFiled(); }
+    catch(err){ alert('Could not file it: '+err.message); renderFiled(); } };
+}
+async function pollFiled(){
+  clearTimeout(fileTimer);
+  if(state.filed||filePolls>20||view!=='done') return;
+  filePolls++;
+  try{ const j=await (await fetch('api/load/'+state.job)).json(); if(j.state&&j.state.filed){ state.filed=j.state.filed; renderFiled(); return; } }catch(e){}
+  fileTimer=setTimeout(pollFiled,4000);
+}
 function openDone(){
-  show('done'); $('doneaddr').textContent=state.address;
+  show('done'); $('doneaddr').textContent=state.address; renderFiled(); filePolls=0; pollFiled();
   $('donestamp').textContent='Inspection completed '+fmtTs(state.completedAt)+(state.completedBy?' by '+state.completedBy:(state.inspector?' by '+state.inspector:''))+'. The original walk is locked.';
   setTab(tab);
 }

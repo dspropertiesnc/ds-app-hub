@@ -23,6 +23,7 @@ from .. import mailer
 from . import checklist as CL
 from . import sow
 from . import sow_doc
+from . import report
 
 bp = Blueprint("makeready", __name__, url_prefix="/makeready", template_folder="templates")
 
@@ -139,7 +140,7 @@ def api_load(job):
     return jsonify({"state": st, "photoMeta": _photo_meta(job)})
 
 
-LOCKED_KEYS = ("profile", "sections", "marks", "overview", "custom", "address", "inspector")
+LOCKED_KEYS = ("profile", "sections", "marks", "overview", "custom", "address", "inspector", "unit")
 
 
 @bp.route("/api/save", methods=["POST"])
@@ -162,6 +163,7 @@ def api_save():
         st["done"] = cur.get("done") or {}           # check-offs change only through /api/check
         st["archived"] = cur.get("archived") or False  # only /api/archive changes this
         st["suppliesEmailedAt"] = cur.get("suppliesEmailedAt")  # only /supplies/email changes this
+        st["filed"] = cur.get("filed")                          # only file_report changes this
         if cur.get("completedAt"):
             for k in LOCKED_KEYS:          # the original walk is locked once complete
                 if k in cur:
@@ -280,7 +282,106 @@ def api_complete():
             st["completedBy"] = (data.get("by") or st.get("inspector") or "")[:60]
             st.setdefault("history", []).append({"at": st["completedAt"], "event": "completed", "by": st["completedBy"]})
             _write_json(os.path.join(STORE, job, "state.json"), st)
+            just_completed = True
+        else:
+            just_completed = False
+    if just_completed:
+        file_report(job, background=FILE_ASYNC)      # outside the lock: filing takes it to save the result
     return jsonify({"ok": True, "completedAt": st["completedAt"], "completed": sow.fmt_ts(st["completedAt"])})
+
+
+# ---------------------------------------------------------------------------
+# Filing on Complete (John, Dec 18 2026): the report PDF goes to signed@, whose monitor saves it in the property's
+# Drive folder; the unit data (filters, water shutoff, appliances, gas or electric) goes into Rentvine the same
+# way as RentCheck new-property reports. Retried from the Done screen.
+# ---------------------------------------------------------------------------
+FILE_TO = [a.strip() for a in os.getenv("MAKEREADY_FILE_TO", "signed@dspropertiesnc.com").split(",") if a.strip()]
+FILE_ASYNC = True
+
+
+def _filing_email(st, us, name):
+    addr = st.get("address") or "the property"
+    lines = ["Make-Ready Inspection report for %s, completed %s by %s." % (
+        addr, sow.fmt_ts(st.get("completedAt")), st.get("inspector") or st.get("completedBy") or "the inspector"), "",
+        "FILING: save the attached PDF as \"%s\" in the shared drive People & Property Files > -Properties- > "
+        "%s > Work Orders, Inspections (or Inspections if that's the folder the property has). Nothing else to do: "
+        "the hub already entered the unit data in Rentvine." % (name, addr), "", "Unit data:"]
+    for i, f in enumerate(us["filters"]):
+        lines.append("  Filter %d: %s, %s" % (i + 1, f["size"], f["location"]))
+    lines.append("  Water shutoff: %s" % (us["water_shutoff"] or "not recorded"))
+    for a in us["appliances"]:
+        lines.append("  %s: %s" % (a["name"], "none in unit" if a["none"] else
+                                   ", ".join(x for x in (a["brand"], a["model"] and "model " + a["model"],
+                                                         a["serial"] and "serial " + a["serial"], a["fuel"]) if x)
+                                   or "label unreadable"))
+    return "\n".join(lines)
+
+
+def file_report(job, background=True):
+    if background:
+        threading.Thread(target=file_report, args=(job, False), daemon=True).start()
+        return None
+    st = _load(job)
+    if not st or not st.get("completedAt"):
+        return None
+    res = {"at": sow.now_iso(), "errors": []}
+    name = report.file_name(st)
+    path = os.path.join(_jdir(job), name)
+    us = report.unit_summary(st)
+    try:
+        report.build(st, _pdir(job), path, logo_path=LOGO)
+        res["report"] = name
+    except Exception as e:
+        res["errors"].append("Report PDF: %s" % e)
+    if res.get("report"):
+        try:
+            mailer.send(FILE_TO, "Make-Ready Inspection Report: %s" % (st.get("address") or ""), _filing_email(st, us, name),
+                        path, from_addr=os.getenv("PUNCHLIST_FROM") or os.getenv("SMTP_FROM"), mime=("application", "pdf"))
+            res["emailed_to"] = FILE_TO
+        except Exception as e:
+            res["errors"].append("Email to %s: %s" % (", ".join(FILE_TO), e))
+    try:
+        from ..inspections import newprop
+        rev = newprop.from_makeready(job, st.get("address") or "", st.get("completedAt"), us,
+                                     author=st.get("completedBy") or st.get("inspector") or "")
+        applied = (rev or {}).get("applied") or {}
+        res["rentvine"] = {"status": (rev or {}).get("status"), "detail": (rev or {}).get("detail") or "",
+                           "written": applied.get("written") or [], "errors": applied.get("errors") or []}
+        if (rev or {}).get("status") == "failed":
+            res["errors"].append("Rentvine: %s" % rev.get("detail"))
+        res["errors"] += ["Rentvine: %s" % e for e in applied.get("errors") or []]
+    except Exception as e:
+        res["errors"].append("Rentvine: %s" % e)
+    with _lock:
+        cur = _load(job) or st
+        cur["filed"] = res
+        cur.setdefault("history", []).append({"at": res["at"], "event": "filed", "by": "hub",
+                                             "detail": "; ".join(res["errors"]) or "ok"})
+        _write_json(os.path.join(STORE, job, "state.json"), cur)
+    return res
+
+
+@bp.route("/api/file/<job>", methods=["POST"])
+def api_file(job):
+    job = _safe_id(job)
+    st = _load(job) if job else None
+    if not st or not st.get("completedAt"):
+        return jsonify({"error": "Complete the inspection first."}), 400
+    res = file_report(job, background=False)
+    return jsonify(res or {"error": "Nothing to file."})
+
+
+@bp.route("/report/<job>")
+def report_pdf(job):
+    job = _safe_id(job)
+    st = _load(job) if job else None
+    if not st:
+        return "Not found", 404
+    name = report.file_name(st)
+    path = os.path.join(_jdir(job), name)
+    if not os.path.exists(path):
+        report.build(st, _pdir(job), path, logo_path=LOGO)
+    return send_file(path, as_attachment=False, download_name=name)
 
 
 @bp.route("/api/reopen", methods=["POST"])
@@ -366,6 +467,63 @@ def upload():
         meta[pid] = {"taken": taken, "uploaded": uploaded}
         _write_json(os.path.join(STORE, job, "photos.json"), meta)
     return jsonify({"id": pid, "taken": taken, "label": sow.fmt_ts(taken)})
+
+
+# ---------------------------------------------------------------------------
+# Appliance data plates: Claude reads brand / model / serial (and gas or electric) from the label photo.
+# ---------------------------------------------------------------------------
+PLATE_TOOL = {
+    "name": "record_label",
+    "description": "Record what the appliance data plate / rating label says.",
+    "input_schema": {"type": "object", "properties": {
+        "brand": {"type": "string", "description": "Manufacturer brand as printed (e.g. Whirlpool, GE, Rheem). '' if not shown."},
+        "model": {"type": "string", "description": "Model number exactly as printed after MODEL / MOD / M/N. '' if unreadable."},
+        "serial": {"type": "string", "description": "Serial number exactly as printed after SERIAL / SER / S/N. '' if unreadable."},
+        "fuel": {"type": "string", "enum": ["gas", "electric", "heat pump", ""],
+                 "description": "Only when the label shows it: gas input BTU / natural gas / LP means gas; only volts and watts on a range, dryer or water heater means electric; 'heat pump' on HVAC. Otherwise ''."},
+        "readable": {"type": "boolean", "description": "false if the photo isn't a legible data plate."},
+        "note": {"type": "string", "description": "One short sentence if something is uncertain (e.g. a character that could be 0 or O)."}},
+        "required": ["brand", "model", "serial", "fuel", "readable"]}}
+
+
+def read_plate(paths, appliance=""):
+    import base64
+    import anthropic
+    from .. import claude_model
+    if not os.getenv("ANTHROPIC_API_KEY"):
+        raise RuntimeError("Label reading isn't set up on the hub (no ANTHROPIC_API_KEY). Type the numbers in.")
+    content = []
+    for pth in paths[-3:]:
+        with open(pth, "rb") as fh:
+            content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                         "data": base64.b64encode(fh.read()).decode()}})
+    content.append({"type": "text", "text": (
+        "These are photos of the data plate on a %s in a rental unit. Read the brand, model number and serial "
+        "number exactly as printed (keep dashes and slashes; don't guess characters you can't see). If more than "
+        "one photo, they show the same appliance." % (appliance or "appliance"))})
+    client = anthropic.Anthropic()
+    msg = claude_model.create(client, claude_model.configured("MAKEREADY_LABEL_MODEL"), max_tokens=500,
+                              tools=[PLATE_TOOL], tool_choice={"type": "tool", "name": "record_label"},
+                              messages=[{"role": "user", "content": content}])
+    for b in msg.content:
+        if getattr(b, "type", "") == "tool_use":
+            return {k: (str(v).strip() if isinstance(v, str) else v) for k, v in b.input.items()}
+    raise RuntimeError("Couldn't read the label.")
+
+
+@bp.route("/api/plate", methods=["POST"])
+def api_plate():
+    d = request.get_json(silent=True) or {}
+    job = _safe_id(d.get("job"))
+    pids = [_safe_id(x) for x in (d.get("photos") or []) if _safe_id(x)]
+    paths = [os.path.join(_pdir(job), p + ".jpg") for p in pids] if job else []
+    paths = [p for p in paths if os.path.exists(p)]
+    if not paths:
+        return jsonify({"error": "No label photo yet."}), 400
+    try:
+        return jsonify(read_plate(paths, str(d.get("name") or "")[:60]))
+    except Exception as e:
+        return jsonify({"error": str(e)[:300]}), 502
 
 
 @bp.route("/photo/<job>/<pid>")

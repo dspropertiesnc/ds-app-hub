@@ -80,15 +80,17 @@ def I(label, hint, fix, trade=None, when=None, covers=None):
 # --------------------------------------------------------------------------
 # Reusable blocks
 # --------------------------------------------------------------------------
-def _room_basics(trade_default=HANDY, windows=True, stop=True):
-    """What every finished room gets checked for."""
+def _room_basics(trade_default=HANDY, windows=True, stop=True, fan=True):
+    """What every finished room gets checked for. fan=False for bathrooms (their exhaust fan has its own item)."""
     out = [
         I("Lights & fixtures all work, globes present",
           "Flip every switch, including closet lights. Every bulb lit, every globe there and not cracked.",
           "Repair/replace non-working light fixture or missing globe; replace burned-out bulbs to match the room.", ELEC),
+    ] + ([
         I("Ceiling fan runs all speeds without wobbling",
           "If there's a fan: pull every chain or use the wall control. No wobble, no noise, light kit works. N/A if no fan.",
           "Repair or replace ceiling fan (balance, switch, light kit) so it runs all speeds quietly.", ELEC),
+    ] if fan else []) + [
         I("Every outlet & switch works and has a cover plate",
           "Plug a tester or phone charger into each outlet and flip every switch. Every outlet and switch needs an uncracked cover. Count how many need work.",
           "Replace missing/cracked cover plates and repair non-working outlets or switches.", ELEC),
@@ -228,6 +230,9 @@ SECTIONS = [
          I("Cabinet doors & drawers open, close, align; all pulls present",
            "Open every door and drawer. Hinges tight, pulls all there, drawers slide.",
            "Adjust/repair cabinet doors, hinges, drawer slides; replace missing pulls to match.", HANDY),
+         I("Cabinet paint & finish in good shape",
+           "Chips, worn spots around the pulls, stains, peeling or mismatched touch-ups. Needs attention means the cabinets get touched up or repainted: say which in the note.",
+           "Touch up or repaint kitchen cabinets (which ones and how in the note; match the existing color).", PAINT),
          I("Cabinet shelves & sink base solid, no water damage",
            "Press on each shelf. Check the sink base floor for swelling or soft spots.",
            "Repair/replace water-damaged sink base or broken shelves.", HANDY),
@@ -264,13 +269,6 @@ SECTIONS = [
         I("Secured to the counter", "Pull the door down. The unit shouldn't tip forward.", "Secure dishwasher mounting brackets.", APPL),
     ]},
 
-    {"id": "disposal", "zone": "Interior", "name": "Kitchen: Disposal", "when": "disposal", "overview": False, "items": [
-        I("Runs without humming or grinding", "Run water, flip the switch. Humming without spinning means jammed. Never put a hand in it.",
-          "Repair or replace garbage disposal.", PLUMB),
-        I("Splash guard present, no leaks underneath", "Rubber baffle not torn; dry underneath while running.",
-          "Replace splash guard / repair disposal leak.", PLUMB),
-    ]},
-
     {"id": "kitchen_plumb", "zone": "Interior", "name": "Kitchen: Sink & Plumbing", "overview": False, "items": [
         I("Faucet: hot & cold work, no drips, good flow", "Run both, then shut off. Watch the spout and the base. Weak flow = clogged aerator.",
           "Repair/replace kitchen faucet or cartridge; clean aerator.", PLUMB),
@@ -279,10 +277,15 @@ SECTIONS = [
           "Repair leak under kitchen sink and/or clear slow drain.", PLUMB),
         I("Strainers & stopper present", "Basket strainers in each bowl, stopper holds water.", "Replace sink strainers/stopper.", PLUMB),
         I("Sink caulk intact", "Bead around the rim: cracked, moldy or missing?", "Remove old caulk and re-caulk sink.", PLUMB),
+        I("Disposal runs without humming or grinding",
+          "Run water, flip the switch. Humming without spinning means jammed. Never put a hand in it.",
+          "Repair or replace garbage disposal.", PLUMB, "disposal"),
+        I("Disposal splash guard present, no leaks underneath", "Rubber baffle not torn; dry underneath while it runs.",
+          "Replace disposal splash guard / repair disposal leak.", PLUMB, "disposal"),
     ]},
 
     {"id": "bath", "zone": "Interior", "name": "Bathroom", "repeat": "bathrooms", "overview": True,
-     "items": _room_basics(stop=False) + [
+     "items": _room_basics(stop=False, fan=False) + [
          I("Toilet flushes, refills and stops (no running)", "Flush it and listen. Running or slow refill means flapper or fill valve.",
            "Replace toilet flapper and/or fill valve.", PLUMB),
          I("Toilet anchored: no rocking or looseness", "Grab the bowl and rock it side to side and front to back. Any movement means loose bolts or a bad wax ring, and possible floor rot.",
@@ -295,6 +298,9 @@ SECTIONS = [
          I("Tub/shower: hot & cold, drains quickly, no drips", "Run it 1-2 minutes. Hot within a minute; no standing water; no drip after shut-off.",
            "Repair tub/shower valve, drain or drip.", PLUMB),
          I("Shower head & diverter work", "Even spray, diverter sends all water up.", "Replace shower head/diverter.", PLUMB),
+         I("Shower/tub controls: no leak behind the handle; trim plate sealed",
+           "With the water running, look and feel around the handle and trim plate. Water seeping out, a handle that keeps dripping after it's off, or a loose plate with no caulk = flag.",
+           "Repair leaking tub/shower valve (cartridge or stems) and reseal the trim plate.", PLUMB),
          I("Tub/shower caulk & grout intact (no mold)", "Moldy or split caulk is replaced, never covered over. Missing grout lets water in the wall.",
            "Remove old caulk and re-caulk tub/shower; regrout missing grout.", PLUMB),
          I("Exhaust fan works and pulls air", "Turn it on and hold a tissue to the grille. It should hold.", "Repair/replace bath exhaust fan.", ELEC),
@@ -308,9 +314,9 @@ SECTIONS = [
 
     {"id": "bed", "zone": "Interior", "name": "Bedroom", "repeat": "bedrooms", "overview": True,
      "items": _room_basics() + _closet() + [
-         I("Smoke detector in this bedroom, tests and is under 10 years old",
-           "Press test. Check the date on the back; over 10 years gets replaced. Missing = flag.",
-           "Install/replace smoke detector (10-year sealed battery) in this bedroom.", ELEC),
+         I("Smoke detector in this bedroom, works, with fresh batteries",
+           "Every bedroom needs its own. Put in fresh batteries now (log them in Supplies used), then press test. Missing, or won't sound with new batteries = flag.",
+           "Install/replace smoke detector in this bedroom.", ELEC),
      ]},
 
     {"id": "halls", "zone": "Interior", "name": "Hallways, Stairs & Closets", "overview": True,
@@ -334,13 +340,13 @@ SECTIONS = [
         I("Shelf secure; door or bi-fold works", "Shelf anchored; door runs on its track.", "Re-secure shelf / repair laundry door.", HANDY),
     ]},
 
-    {"id": "safety", "zone": "Interior", "name": "Smoke & CO Detectors (every level)", "per_level": True, "overview": False, "items": [
-        I("Smoke detector on {level}, tests, under 10 years old",
-          "Every level needs one in addition to the bedrooms. The one in the hall outside the bedrooms counts for its level. Press test, check the date on the back.",
-          "Install/replace smoke detector (10-year sealed battery) on {level}.", ELEC),
-        I("CO detector on {level}, tests, under 7 years old",
-          "D&S rule: CO detector on every level. Press test, check the date.",
-          "Install/replace CO detector on {level}.", ELEC),
+    {"id": "safety", "zone": "Interior", "name": "Smoke & CO Detectors (every floor)", "per_level": True, "overview": False, "items": [
+        I("Smoke detector on {level}, works, with fresh batteries",
+          "Every floor needs one in addition to the bedrooms (the one in the hall outside the bedrooms counts). A smoke/CO combo counts for both. Put in fresh batteries now (log them in Supplies used), then press test.",
+          "Install/replace smoke detector on {level}.", ELEC),
+        I("CO detector on {level}, works, with fresh batteries",
+          "D&S rule: a CO detector on every floor. A smoke/CO combo counts. Fresh batteries, then press test.",
+          "Install/replace CO detector on {level} (a smoke/CO combo is fine).", ELEC),
     ]},
 
     {"id": "systems", "zone": "Interior", "name": "Electrical Panel, Extinguisher & Leaks", "overview": False, "items": [
@@ -356,9 +362,9 @@ SECTIONS = [
           "Locate and repair hidden water leak (meter moving with all fixtures off).", PLUMB),
     ]},
 
-    {"id": "hvac", "zone": "Interior", "name": "Heating & Cooling", "when": "central_hvac", "overview": True, "items": [
-        I("Filter replaced (write the size in the note)", "Pull it out. Dirty or wrong size = flag. Always note the size.",
-          "Replace HVAC filter (size noted).", HVAC),
+    {"id": "hvac", "zone": "Interior", "name": "Heating & Cooling", "when": "central_hvac", "overview": False, "items": [
+        I("Filter(s) replaced with the right size", "Pull each one. Dirty or the wrong size = flag. Enter every filter's size and location above.",
+          "Replace HVAC filter(s) (sizes and locations recorded).", HVAC),
         I("Heat runs and blows warm", "Set to heat; vents warm within a few minutes.", "Service heating system; not producing heat.", HVAC),
         I("A/C cools: supply air 15-20°F colder than return",
           "Run cool 10+ minutes. Thermometer at a supply vent vs the return grille. Less than 15° difference = flag.",
@@ -401,7 +407,7 @@ SECTIONS = [
           "Supply/program garage remotes so there is 1 per car space ({cars} total).", LOCKS),
         I("Garage keypad works (N/A if none); code reset", "Reset the code and record it in the office file.",
           "Repair/replace garage keypad.", LOCKS),
-        I("CO detector in the garage", "D&S rule. Test it and check the date.", "Install CO detector in garage.", ELEC),
+        I("CO detector in the garage, works, with fresh batteries", "D&S rule. Fresh batteries, then press test.", "Install CO detector in garage.", ELEC),
         I("Garage entry door: latches, self-closes if it has a closer, keyed alike", "Door into the house. Test the lock and keys.",
           "Repair garage entry door; rekey to match.", LOCKS),
         I("GFCI outlets work", "Test and reset.", "Replace garage GFCI.", ELEC),
@@ -431,6 +437,9 @@ SECTIONS = [
         I("Gutters clean; downspouts drain away from the foundation", "Plants growing out, overflow streaks, extensions missing.",
           "Clean gutters; install/repair downspout extensions.", EXT),
         I("Siding, trim, soffit & fascia sound, no rot or holes", "Loose boards, holes, flaking paint, wasp nests.", "Repair siding/trim/soffit/fascia; remove nests.", EXT),
+        I("Windows & doors from outside: frames, sills & trim sound, no rot; caulk, glazing & paint intact",
+          "Walk around and look at every window and exterior door from outside. Soft or rotted wood at sills, the bottom of sashes, door jambs and thresholds (press a screwdriver in; it shouldn't sink), missing glazing putty, gaps in the caulk around frames, peeling paint on trim. Note which windows and doors.",
+          "Repair rotted window/door sills, sashes, jambs and trim; re-glaze and re-caulk; prime and paint (windows and doors noted).", WIN),
         I("All exterior lights work", "Front, back, flood and post lights.", "Repair exterior lighting.", ELEC),
         I("Exterior GFCI outlets work and have covers", "Test and reset; weatherproof covers close.", "Replace exterior GFCI/covers.", ELEC),
         I("Hose bibs work and don't drip", "Turn on and off.", "Repair/replace hose bib.", PLUMB),
@@ -457,6 +466,65 @@ SECTIONS = [
         I("No trash, debris or belongings anywhere", "Behind the shed, under the deck, along the fence.", "Haul away trash, debris and belongings.", EXT),
     ]},
 ]
+
+# --------------------------------------------------------------------------
+# Unit data captured during the walk (goes into Rentvine on Complete, like the RentCheck new-property data).
+#   appliance: photo of the data plate -> brand / model / serial read from it (editable), fuel if listed.
+#              "type" is the Rentvine appliance type. Every appliance can be marked "None in this unit".
+#   filters:   up to MAX_FILTERS rows of size + location (Rentvine Filter 1-4 Size / Location).
+#   text:      one answer (+ optional photo), e.g. the water shutoff location.
+# --------------------------------------------------------------------------
+MAX_FILTERS = 4
+FUELS = ["Gas", "Electric"]
+
+
+def A(aid, name, rv_type, fuel=None, when=None):
+    return {"kind": "appliance", "id": aid, "name": name, "type": rv_type, "fuel": fuel, "when": when}
+
+
+DATA = {
+    "range": [A("range", "Range / stove", "Stove", FUELS),
+              A("microwave", "Over-the-range microwave", "Microwave")],
+    "fridge": [A("fridge", "Refrigerator", "Refrigerator")],
+    "dishwasher": [A("dishwasher", "Dishwasher", "Dishwasher")],
+    "kitchen_plumb": [A("disposal", "Garbage disposal", "Garbage Disposal", when="disposal")],
+    "laundry": [A("washer", "Washer", "Washer"), A("dryer", "Dryer", "Dryer", FUELS)],
+    "hvac": [{"kind": "filters", "id": "filters", "name": "HVAC filters", "max": MAX_FILTERS},
+             A("hvac_in", "Furnace / air handler (inside unit)", "Furnace", ["Gas", "Electric", "Heat pump"]),
+             A("hvac_out", "Outdoor A/C or heat pump unit", "Central Air Conditioning")],
+    "water_heater": [A("water_heater", "Water heater", "Water Heater", FUELS)],
+    "systems": [{"kind": "text", "id": "water_shutoff", "name": "Water shutoff location",
+                 "placeholder": "e.g. crawlspace, left of the access door; or the valve beside the water heater",
+                 "photo": True}],
+}
+
+
+def data_specs(sec_id, p):
+    return [d for d in DATA.get(sec_id, []) if not d.get("when") or p.get(d["when"])]
+
+
+def data_missing(spec, unit):
+    """What's still needed for one data block (empty list = done). unit = state["unit"]."""
+    unit = unit or {}
+    if spec["kind"] == "filters":
+        rows = [f for f in (unit.get("filters") or []) if (f.get("size") or "").strip() or (f.get("location") or "").strip()]
+        if not rows:
+            return ["HVAC filter size and location"]
+        return ["Filter %d: %s" % (i + 1, "size" if not (f.get("size") or "").strip() else "location")
+                for i, f in enumerate(rows) if not ((f.get("size") or "").strip() and (f.get("location") or "").strip())]
+    if spec["kind"] == "text":
+        v = (unit.get(spec["id"]) or {}).get("v") or ""
+        return [] if v.strip() else [spec["name"]]
+    a = (unit.get("appl") or {}).get(spec["id"]) or {}
+    if a.get("none"):
+        return []
+    out = []
+    if not ((a.get("model") or "").strip() or a.get("noplate")):
+        out.append("%s model number (photo the label, or tick none in unit / can't read it)" % spec["name"])
+    if spec.get("fuel") and not a.get("fuel"):
+        out.append("%s: gas or electric" % spec["name"])
+    return out
+
 
 # Sections that are part of one room for the overview-photo rule (kitchen subs share the kitchen photo).
 
@@ -561,7 +629,7 @@ def build(profile=None):
         when = sec.get("when")
         if when and not p.get(when):
             continue
-        base = {"zone": sec["zone"], "overview": bool(sec.get("overview"))}
+        base = {"zone": sec["zone"], "overview": bool(sec.get("overview")), "data": data_specs(sec["id"], p)}
         if sec.get("per_level"):
             items = []
             for lvl in _level_names(p.get("levels")):

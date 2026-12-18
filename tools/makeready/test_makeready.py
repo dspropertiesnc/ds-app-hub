@@ -6,6 +6,7 @@ _mr.STORE = os.environ["MAKEREADY_DIR"]
 from PIL import Image
 from app import app
 from tools.makeready import checklist as CL, sow
+_mr.FILE_ASYNC = False          # file the report inline so the test can check it
 
 # --- checklist: per-location items come from the setup answers ---
 secs = CL.build({"bedrooms": 2, "bathrooms": 1, "levels": 2, "garage": True, "garage_doors": 2, "garage_cars": 2})
@@ -20,6 +21,30 @@ assert any("CO detector in the garage" in l for l in labels)
 assert sum(l.startswith("1 working remote per car space") for l in labels) == 1
 assert sum(l.startswith("Overhead door #") and "auto-reverses" in l for l in labels) == 2
 assert sum("Smoke detector in this bedroom" in l for l in labels) == 2
+assert not any("years old" in l for l in labels), "no detector age questions (John, Dec 18)"
+assert all("fresh batteries" in l for l in labels if "detector" in l.lower())
+bath = next(s for s in secs if s["id"].startswith("bath"))
+assert not any("Ceiling fan" in i["label"] for i in bath["items"]) and any("Exhaust fan" in i["label"] for i in bath["items"])
+assert any("no leak behind the handle" in i["label"] for i in bath["items"])
+kit = next(s for s in secs if s["id"] == "kitchen")
+assert any(i["label"].startswith("Cabinet paint") and i["trade"] == CL.PAINT for i in kit["items"])
+dsecs = CL.build({"disposal": True})
+assert not any(s["id"] == "disposal" for s in dsecs)
+sink = next(s for s in dsecs if s["id"] == "kitchen_plumb")
+assert sum(i["label"].startswith("Disposal") for i in sink["items"]) == 2 and [d["id"] for d in sink["data"]] == ["disposal"]
+assert not any(i["label"].startswith("Disposal") for s in CL.build({"disposal": False}) for i in s["items"])
+hv = next(s for s in secs if s["id"] == "hvac")
+assert not hv["overview"] and [d["kind"] for d in hv["data"]] == ["filters", "appliance", "appliance"]
+# unit data completeness
+fspec = hv["data"][0]
+assert CL.data_missing(fspec, {}) == ["HVAC filter size and location"]
+assert CL.data_missing(fspec, {"filters": [{"size": "16x25x1", "location": ""}]}) == ["Filter 1: location"]
+assert CL.data_missing(fspec, {"filters": [{"size": "16x25x1", "location": "hall"}, {"size": "", "location": ""}]}) == []
+wh = next(d for s in secs for d in s["data"] if d["id"] == "water_heater")
+assert len(CL.data_missing(wh, {})) == 2
+assert CL.data_missing(wh, {"appl": {"water_heater": {"model": "XG40", "fuel": "Gas"}}}) == []
+assert CL.data_missing(wh, {"appl": {"water_heater": {"noplate": True}}}) == ["Water heater: gas or electric"]
+assert CL.data_missing(wh, {"appl": {"water_heater": {"none": True}}}) == []
 assert all(i["fix"] and i["trade"] in CL.TRADES for s in secs for i in s["items"])
 assert not any(s["id"] == "garage" for s in CL.build({"garage": False}))
 # paint rule follows the setup answer (it's the fix text of the paint item)
@@ -60,6 +85,11 @@ for s in secs:
         state["overview"][s["id"]] = [photo()]
 blind = next(i for s in secs for i in s["items"] if i["label"].startswith("Every window has a working blind"))
 seat = next(i for s in secs for i in s["items"] if i["label"].startswith("Toilet seat"))
+state["unit"] = {"filters": [{"size": "16x25x1", "location": "Hall ceiling return"}, {"size": "20x20x1", "location": "Bedroom 1 wall"}],
+                 "water_shutoff": {"v": "Crawlspace, left of the access door", "p": [photo()]},
+                 "appl": {d["id"]: {"brand": "GE", "model": "M-%s" % d["id"], "serial": "S1", "fuel": (d.get("fuel") or [""])[0], "p": []}
+                          for s in secs for d in s["data"] if d["kind"] == "appliance"}}
+state["unit"]["appl"]["microwave"] = {"none": True}
 state["marks"][blind["key"]] = {"s": "flag", "n": "", "q": 3, "pr": 2, "p": []}
 state["marks"][seat["key"]] = {"s": "flag", "n": "cracked", "q": 1, "tc": True, "p": []}
 c.post("/makeready/api/save", json={"state": state})
@@ -70,9 +100,36 @@ state["marks"][blind["key"]]["n"] = "bent slats"          # a note alone is enou
 state["marks"][seat["key"]]["p"] = [photo()]              # tenant charge needs the photo
 state["custom"] = {secs[0]["id"]: [{"id": "x1", "task": "Replace cracked threshold", "trade": CL.HANDY, "q": 1, "p": []}]}
 c.post("/makeready/api/save", json={"state": state})
-r = c.post("/makeready/api/complete", json={"job": job, "by": "Katie"})
+from unittest import mock as _mock
+from tools.inspections import newprop as _np
+_sent = {}
+with _mock.patch.object(_mr.mailer, "send", side_effect=lambda to, subj, body, path=None, **k: _sent.update(to=to, subj=subj, body=body, path=path, mime=k.get("mime"))), \
+        _mock.patch.object(_np, "from_makeready", return_value={"status": "applied", "applied": {"written": ["Filter 1 Size: 16x25x1"], "errors": []}}) as _fm:
+    r = c.post("/makeready/api/complete", json={"job": job, "by": "Katie"})
 assert r.status_code == 200, r.get_json()
 done_at = r.get_json()["completedAt"]
+# filed on Complete: PDF to signed@ (Drive), unit data to Rentvine
+assert _sent["to"] == ["signed@dspropertiesnc.com"] and _sent["subj"] == "Make-Ready Inspection Report: 123 Test St"
+assert os.path.basename(_sent["path"]).startswith("Make-Ready Inspection - ") and _sent["path"].endswith(" - 123 Test St.pdf")
+assert _sent["mime"] == ("application", "pdf") and open(_sent["path"], "rb").read(4) == b"%PDF"
+assert "Work Orders, Inspections" in _sent["body"] and "Filter 2: 20x20x1, Bedroom 1 wall" in _sent["body"]
+assert "Over-the-range microwave: none in unit" in _sent["body"]
+summ = _fm.call_args[0][3]
+assert summ["water_shutoff"] == "Crawlspace, left of the access door" and len(summ["filters"]) == 2
+assert any(a["id"] == "range" and a["fuel"] == "Gas" and a["model"] == "M-range" for a in summ["appliances"])
+filed = c.get("/makeready/api/load/" + job).get_json()["state"]["filed"]
+assert filed["report"] and not filed["errors"] and filed["rentvine"]["written"], filed
+assert c.get("/makeready/report/" + job).data[:4] == b"%PDF"
+# a later save can't wipe the filing record; unit data locks with the walk
+c.post("/makeready/api/save", json={"state": dict(state, unit={"filters": []})})
+st2 = c.get("/makeready/api/load/" + job).get_json()["state"]
+assert st2["filed"] and len(st2["unit"]["filters"]) == 2
+# label reading endpoint
+with _mock.patch.object(_mr, "read_plate", return_value={"brand": "Rheem", "model": "XG40T06EC36U1", "serial": "Q0816", "fuel": "gas", "readable": True}):
+    pid = state["unit"]["water_shutoff"]["p"][0]
+    j = c.post("/makeready/api/plate", json={"job": job, "photos": [pid], "name": "Water heater"}).get_json()
+assert j["model"] == "XG40T06EC36U1"
+assert c.post("/makeready/api/plate", json={"job": job, "photos": []}).status_code == 400
 
 # locked after completion: a late edit to the walk is ignored, but added items go through with a server stamp
 state["marks"][seat["key"]]["n"] = "changed after the fact"
