@@ -623,6 +623,17 @@ def _extra_areas(p):
     return secs
 
 
+def room_nick(p, sid):
+    """The inspector's name for a bedroom or bathroom ("front corner"), saved in profile["room_names"] (John, Dec 18 2026)."""
+    v = ((p or {}).get("room_names") or {}).get(sid) if isinstance((p or {}).get("room_names"), dict) else ""
+    return re.sub(r"\s+", " ", str(v or "")).strip().strip("()")[:40]
+
+
+def with_nick(name, nick):
+    """'Bedroom 3' + 'front corner' -> 'Bedroom 3 (front corner)'. Used everywhere the room is printed."""
+    return "%s (%s)" % (name, nick) if nick else name
+
+
 def build(profile=None):
     """Return the concrete ordered section list for one property."""
     p = _prof(profile)
@@ -647,7 +658,8 @@ def build(profile=None):
             n = max(0, min(int(p.get(rep, 1) or 0), 8))
             for k in range(1, n + 1):
                 sid = "%s%d" % (sec["id"], k)
-                out.append(dict(base, id=sid, name="%s %d" % (sec["name"], k) if n > 1 else sec["name"],
+                nm = "%s %d" % (sec["name"], k) if n > 1 else sec["name"]
+                out.append(dict(base, id=sid, base=nm, nick=room_nick(p, sid), name=with_nick(nm, room_nick(p, sid)),
                                 items=_expand_items(sid, sec["items"], p)))
         else:
             out.append(dict(base, id=sec["id"], name=sec["name"], items=_expand_items(sec["id"], sec["items"], p)))

@@ -225,6 +225,18 @@ assert [g["name"] for g in interior["groups"]] == ["Kitchen"] and len(interior["
 docT, _ = sow.build_doc({"sections": secsK, "marks": mk, "profile": {}}, pdir, {}, by="trade")
 assert not any("Kitchen:" in (r.get("where") or "") for s_ in docT["sections"] for g in s_["groups"] for r in g["rows"])
 
+# Bedrooms and bathrooms can be named ("front corner"): the name prints with the number everywhere,
+# and answers survive because item keys don't change.
+secsN = CL.build({"bedrooms": 3, "bathrooms": 2, "room_names": {"bed3": " (front corner) ", "bath1": "hall"}})
+byid = {s_["id"]: s_ for s_ in secsN}
+assert byid["bed3"]["name"] == "Bedroom 3 (front corner)" and byid["bed3"]["base"] == "Bedroom 3"
+assert byid["bath1"]["name"] == "Bathroom 1 (hall)" and byid["bed1"]["name"] == "Bedroom 1" and byid["bed1"]["nick"] == ""
+assert [i["key"] for i in byid["bed3"]["items"]] == [i["key"] for i in {s_["id"]: s_ for s_ in CL.build({"bedrooms": 3})}["bed3"]["items"]]
+mN = {i["key"]: {"s": "ok"} for s_ in secsN for i in s_["items"]}
+mN[byid["bed3"]["items"][0]["key"]] = {"s": "flag", "n": "hole in the wall"}
+docN, _ = sow.build_doc({"sections": secsN, "marks": mN, "profile": {}}, pdir, {}, by="room")
+assert any(g["name"] == "Bedroom 3 (front corner)" for s_ in docN["sections"] for g in s_["groups"])
+
 # whole-unit repaint covers every room's paint/patch items
 secs3 = CL.build({"bedrooms": 2})
 whole = next(i for i in secs3[0]["items"] if i["label"].startswith("Whole interior needs paint"))

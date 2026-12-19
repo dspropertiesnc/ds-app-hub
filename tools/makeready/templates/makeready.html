@@ -832,6 +832,7 @@ function renderWalk(){
   $('pfill').style.width=(tt.t?Math.round(tt.d/tt.t*100):0)+'%';
   // room photo
   const ov=$('ovw'); ov.innerHTML='';
+  if(s.base!==undefined) ov.appendChild(nickEl(s));
   if(s.overview){
     const list=state.overview[s.id]||(state.overview[s.id]=[]);
     const b=document.createElement('div'); b.className='ovw'+(list.length?' ok':'');
@@ -852,6 +853,23 @@ function renderWalk(){
     o.textContent=(n?'• ':'✓ ')+sec.name+(n?'  ('+n+' left)':''); if(i===state.idx)o.selected=true;
     jp.appendChild(o);
   });
+}
+// Name a bedroom or bathroom ("front corner") so "Bedroom 3" means something on the scope and report.
+function nickEl(s){
+  const w=document.createElement('div'); w.className='dblk';
+  const kind=/^Bath/.test(s.base)?'bathroom':'bedroom';
+  w.innerHTML='<div class="ilabel">Name this '+kind+' (optional)</div><div class="ihint">Prints as "'+esc(s.base)+' (your name)" on the scope and report, so everyone knows which one it is.</div>';
+  const i=document.createElement('input'); i.type='text'; i.maxLength=40; i.value=s.nick||'';
+  i.placeholder=kind==='bathroom'?'e.g. hall, primary, half bath by the kitchen':'e.g. front corner, primary, small back bedroom';
+  i.oninput=()=>{
+    const v=i.value.replace(/\s+/g,' ').replace(/[()]/g,'').trim().slice(0,40);
+    state.profile.room_names=state.profile.room_names||{};
+    if(v) state.profile.room_names[s.id]=v; else delete state.profile.room_names[s.id];
+    s.nick=v; s.name=v?s.base+' ('+v+')':s.base;
+    $('secname').textContent=s.name; save();
+  };
+  i.onchange=()=>renderWalk();
+  w.appendChild(i); return w;
 }
 function itemEl(it){
   if(covered(it)){
