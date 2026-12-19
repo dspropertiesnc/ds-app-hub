@@ -231,6 +231,19 @@ def extract(address, template, completed, answer_rows, pdf_bytes=None):
 
 
 # ---------- Rentvine ----------
+_UNITS = {"at": 0.0, "rows": None}
+
+
+def _units_export(max_age=300):
+    """All Rentvine units (one export call), reused for a few minutes: the Make-Ready finish screen checks the
+    address as it's typed."""
+    import time
+    if _UNITS["rows"] is None or time.time() - _UNITS["at"] > max_age:
+        _UNITS["rows"] = list(rv._items(rv._get("/properties/units/export", {"pageSize": 2000})))  # default page is 25
+        _UNITS["at"] = time.time()
+    return _UNITS["rows"]
+
+
 def unit_for(rc_property):
     """(propertyID, unitID, address) in Rentvine for a RentCheck unit, from its Rentvine sync id."""
     sync = str((rc_property.get("sync_data") or {}).get("id") or "")
@@ -238,7 +251,7 @@ def unit_for(rc_property):
     from .schedule import norm_address
     key = norm_address("%s %s" % (rc_property.get("address") or "", rc_property.get("address_2") or ""))
     loose = []
-    for it in rv._items(rv._get("/properties/units/export", {"pageSize": 2000})):    # default page is 25 rows
+    for it in _units_export():
         u, p = it.get("unit") or {}, it.get("property") or {}
         hit = (str(p.get("propertyID") or u.get("propertyID")), str(u.get("unitID")), u.get("address"))
         if m and str(u.get("unitID")) == m.group(1):

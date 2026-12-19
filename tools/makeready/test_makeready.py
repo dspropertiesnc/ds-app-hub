@@ -411,3 +411,11 @@ with _mock.patch.object(_NP.rv, "_get", return_value=_rows), _mock.patch.object(
     assert _NP.unit_for({"address": "5401 Guida"})[1] == "9" and _NP.unit_for({"address": "1010 Idlewood B"})[1] == "10"
     assert _NP.unit_for({"address": "1010 Idlewood"}) == (None, None, None) and _NP.unit_for({"address": "5104 Guida"}) == (None, None, None)
 print("address match OK")
+
+# Finish screen address check against Rentvine
+with _mock.patch.object(_NP.rv, "configured", return_value=True), \
+        _mock.patch.object(_NP, "unit_for", side_effect=lambda q: ("162", "9", "5401 Guida Drive") if "5401" in q["address"] else (None, None, None)):
+    assert c.get("/makeready/api/rvmatch?address=5401 Guida, Greensboro").get_json() == {"matched": True, "address": "5401 Guida Drive"}
+    assert c.get("/makeready/api/rvmatch?address=5104 Guida").get_json()["matched"] is False
+assert c.get("/makeready/api/rvmatch?address=").get_json() == {"matched": False}
+print("rvmatch OK")
