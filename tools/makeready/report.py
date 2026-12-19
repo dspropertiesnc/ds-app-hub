@@ -45,8 +45,8 @@ S["statn"] = ParagraphStyle("sn", fontName="Helvetica-Bold", fontSize=16, leadin
 S["statl"] = ParagraphStyle("sl", fontName="Helvetica", fontSize=7.8, leading=10, alignment=1, textColor=MUTED)
 S["cap"] = ParagraphStyle("cap", fontName="Helvetica", fontSize=7.5, leading=9.5, textColor=MUTED)
 
-# John, Dec 18 2026: ** = High priority (red), * = Highly recommended (gold).
-PRIORITY = {2: ("HIGH PRIORITY", "#b3261e"), 1: ("HIGHLY RECOMMENDED", "#8a6420")}
+# Same words as the scope and the phone (John, Dec 18 2026): ** = Required (red), * = Strongly recommended (gold).
+PRIORITY = {2: ("REQUIRED", "#b3261e"), 1: ("STRONGLY RECOMMENDED", "#8a6420")}
 
 
 def _pill(text, bg):
@@ -187,8 +187,8 @@ def build(state, photo_dir, out_path, logo_path=None):
     na = sum(1 for s in state.get("sections") or [] for it in s.get("items") or [] if (marks.get(it["key"]) or {}).get("s") == "na")
     allf = walk + adds
     stats = [(flagged, "NEED ATTENTION", "#1a1a1a"),
-             (sum(1 for l in allf if l["priority"] == 2), "HIGH PRIORITY", "#b3261e"),
-             (sum(1 for l in allf if l["priority"] == 1), "HIGHLY RECOMMENDED", "#8a6420"),
+             (sum(1 for l in allf if l["priority"] == 2), "REQUIRED", "#b3261e"),
+             (sum(1 for l in allf if l["priority"] == 1), "STRONGLY RECOMMENDED", "#8a6420"),
              (sum(1 for l in allf if l["tc"]), "TENANT CHARGES", "#5a3d12")]
     cells = [[Paragraph('<font color="%s">%d</font>' % (c, n), S["statn"]), Paragraph(lbl, S["statl"])] for n, lbl, c in stats]
     st = Table([cells], colWidths=[7.3 * inch / 4] * 4)
