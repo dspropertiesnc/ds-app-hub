@@ -114,7 +114,7 @@ def _room_basics(trade_default=HANDY, windows=True, stop=True, fan=True):
         out += [
             I("Every window has a working blind or curtain rod",
               "Count the windows. Raise and lower each blind. Bent slats, missing wands, broken cords or no covering at all get flagged.",
-              "Install new 2\" vinyl mini blind (or curtain rod) on each window missing a working covering.", WIN),
+              "Install new 1\" vinyl mini blind (or curtain rod) on each window missing a working covering.", WIN),
             I("Every window opens, stays open, and latches",
               "Open each one all the way. It should slide without forcing, stay up on its own, and the latch should lock.",
               "Repair windows that stick, won't stay open, or won't latch (balances, sash locks).", WIN),
@@ -181,7 +181,7 @@ SECTIONS = [
           PAINT, covers=["Walls & ceiling paint", "Walls: nails, screws & anchors"]),
         I("Replace all blinds so they match (not just damaged ones)",
           "Only when the blinds are mismatched or worn throughout. Otherwise leave this OK and flag damaged blinds room by room.",
-          "Replace every window blind in the unit with matching 2\" vinyl mini blinds (count in quantity).",
+          "Replace every window blind in the unit with matching 1\" vinyl mini blinds (count in quantity).",
           WIN, covers=["Every window has a working blind"]),
         I("Flooring needs replacing throughout (type and rooms in the note)",
           "Only when flooring is being replaced unit-wide. Note the flooring type and which rooms.",

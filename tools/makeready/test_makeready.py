@@ -172,7 +172,7 @@ doc, n = sow.build_doc(st, pdir, {}, by="room")
 names = [s["name"] for s in doc["sections"]]
 assert names[0] == "Every Turn" and names[-1] == "Added After Original Scope", names
 rows = [r for s in doc["sections"] for g in s["groups"] for r in g["rows"]]
-b = next(r for r in rows if r["task"].startswith("Install new 2"))
+b = next(r for r in rows if r["task"].startswith("Install new 1"))
 assert b["qty"] == 3 and b["priority"] == 2 and "Katie" in b["done"]
 assert next(r for r in rows if r["task"].startswith("Replace toilet seat"))["tc"]
 assert not any("Rekey" in r["task"] for r in rows)
@@ -194,7 +194,7 @@ with _mock.patch.object(TK, "write", return_value={seat["key"]: "Replace the cra
     ls = c.get("/makeready/api/lines/" + job).get_json()["lines"]
     assert _w.call_count == 1 and {i["id"] for i in _w.call_args[0][0]} == {seat["key"], blind["key"]}
     assert next(l for l in ls if l["id"] == seat["key"])["task"] == "Replace the cracked toilet seat."
-    assert next(l for l in ls if l["id"] == blind["key"])["task"].startswith("Install new 2")   # skipped -> standard
+    assert next(l for l in ls if l["id"] == blind["key"])["task"].startswith("Install new 1")   # skipped -> standard
     c.get("/makeready/api/lines/" + job); c.post("/makeready/generate", json={"job": job, "by": "room"})
     assert _w.call_count == 1                                       # stored: not asked again
 c.post("/makeready/api/save", json={"state": state})                 # a phone save can't wipe the wording
