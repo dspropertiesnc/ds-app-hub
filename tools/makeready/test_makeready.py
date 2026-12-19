@@ -196,7 +196,7 @@ with _mock.patch.object(TK, "write", return_value={seat["key"]: "Replace the cra
     assert next(l for l in ls if l["id"] == seat["key"])["task"] == "Replace the cracked toilet seat."
     assert next(l for l in ls if l["id"] == blind["key"])["task"].startswith("Install new 1")   # skipped -> standard
     c.get("/makeready/api/lines/" + job); c.post("/makeready/generate", json={"job": job, "by": "room"})
-    assert _w.call_count == 1                                       # stored: not asked again
+    assert _w.call_count == 3 and {i["id"] for i in _w.call_args[0][0]} == {blind["key"]}  # stored; the skipped one asked again
 c.post("/makeready/api/save", json={"state": state})                 # a phone save can't wipe the wording
 st = c.get("/makeready/api/load/" + job).get_json()["state"]
 assert st["tasks"][seat["key"]]["task"] == "Replace the cracked toilet seat."
@@ -419,3 +419,16 @@ with _mock.patch.object(_NP.rv, "configured", return_value=True), \
     assert c.get("/makeready/api/rvmatch?address=5104 Guida").get_json()["matched"] is False
 assert c.get("/makeready/api/rvmatch?address=").get_json() == {"matched": False}
 print("rvmatch OK")
+
+# write(): numbered ids in batches of 15, mapped back to item keys
+class _Blk:
+    type = "tool_use"
+    def __init__(self, n): self.input = {"tasks": [{"id": str(k + 1), "task": "Fix item %d." % k} for k in range(n)]}
+class _Msg:
+    def __init__(self, n): self.content = [_Blk(n)]; self.stop_reason = "tool_use"
+_items = [{"id": "k%d" % k, "room": "R", "label": "L", "standard": "S", "note": "N", "src": "x"} for k in range(20)]
+with _mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "x"}), _mock.patch("anthropic.Anthropic"), \
+        _mock.patch.object(_cm, "create", side_effect=[_Msg(15), _Msg(5)]) as _cr:
+    _out = TK.write(_items)
+assert _cr.call_count == 2 and _out["k0"] == "Fix item 0." and _out["k19"] == "Fix item 4." and len(_out) == 20
+print("task batches OK")
