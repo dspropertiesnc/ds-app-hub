@@ -102,6 +102,20 @@ def room_name(name):
     return name.split(": ", 1)[0] if ": " in (name or "") else name
 
 
+def current_fixes(state):
+    """Repair lines from TODAY's checklist by item key, so an inspection walked on an older list still prints the
+    current D&S wording (e.g. 1" mini blinds, Dec 18 2026). Items no longer on the list keep their saved line."""
+    try:
+        return {i["key"]: i.get("fix") for s_ in CL.build(state.get("profile") or {}) for i in s_["items"]}
+    except Exception:
+        return {}
+
+
+def with_current_fix(it, fixes):
+    f = fixes.get(it.get("key"))
+    return dict(it, fix=f) if f and f != it.get("fix") else it
+
+
 def _edited(state, lid):
     cur = (state.get("tasks") or {}).get(lid) or {}
     return cur.get("task") if cur.get("edited") and cur.get("task") else None
@@ -126,8 +140,10 @@ def lines(state):
     marks = state.get("marks") or {}
     custom = state.get("custom") or {}
     walk = []
+    fixes = current_fixes(state)
     for sec in state.get("sections") or []:
         for it in sec.get("items", []):
+            it = with_current_fix(it, fixes)
             m = marks.get(it["key"]) or {}
             if m.get("s") == "flag" and not covered(it, marks):
                 task = TK.for_line(state, it, (m.get("n") or "").strip()) or it.get("fix") or it["label"]

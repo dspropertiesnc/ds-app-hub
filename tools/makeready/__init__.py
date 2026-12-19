@@ -378,7 +378,7 @@ def file_report(job, background=True):
     path = os.path.join(_jdir(job), name)
     us = report.unit_summary(st)
     try:
-        report.build(st, _pdir(job), path, logo_path=LOGO)
+        _build_report(job, st, path, force=True)
         res["report"] = name
     except Exception as e:
         res["errors"].append("Report PDF: %s" % e)
@@ -420,6 +420,25 @@ def api_file(job):
     return jsonify(res or {"error": "Nothing to file."})
 
 
+_REPORT_LOCK = threading.Lock()
+REPORT_LAYOUT = 2          # bump when report.py's layout changes so saved PDFs are rebuilt
+
+
+def _build_report(job, st, path, force=False):
+    """Build the report PDF unless the saved one is already current (nothing changed since). One at a time:
+    a report with a hundred photos is the heaviest thing the hub does."""
+    state_path = os.path.join(STORE, job, "state.json")
+    stamp = path + ".v%d" % REPORT_LAYOUT
+    with _REPORT_LOCK:
+        if (not force and os.path.exists(path) and os.path.exists(stamp)
+                and os.path.getmtime(path) >= os.path.getmtime(state_path)):
+            return path
+        report.build(st, _pdir(job), path, logo_path=LOGO)
+        open(stamp, "w").close()
+    gc.collect()
+    return path
+
+
 @bp.route("/report/<job>")
 def report_pdf(job):
     job = _safe_id(job)
@@ -429,7 +448,7 @@ def report_pdf(job):
     st = _refresh_tasks(job) or st
     name = report.file_name(st)
     path = os.path.join(_jdir(job), name)
-    report.build(st, _pdir(job), path, logo_path=LOGO)      # always current: task lines can be reworded after filing
+    _build_report(job, st, path)
     return send_file(path, as_attachment=False, download_name=name)
 
 

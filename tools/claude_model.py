@@ -68,12 +68,35 @@ def _is_missing_model(err):
     return "not_found" in text and "model" in text or getattr(err, "status_code", None) == 404
 
 
+def _forced_tool_refused(err, kwargs):
+    tc = kwargs.get("tool_choice") or {}
+    return tc.get("type") in ("tool", "any") and "tool_choice" in str(err)
+
+
+def _auto_tool(kwargs):
+    """Some models refuse a forced tool_choice ("type tool/any not supported for this model"). Ask for the
+    same tool with tool_choice auto and an instruction instead; callers already read the tool_use block."""
+    tc = kwargs.get("tool_choice") or {}
+    name = tc.get("name") or ((kwargs.get("tools") or [{}])[0]).get("name", "")
+    rule = "Answer only by calling the %s tool, once." % name if name else "Answer only by calling one of the tools."
+    sysp = kwargs.get("system")
+    if isinstance(sysp, list):
+        sysp = sysp + [{"type": "text", "text": rule}]
+    else:
+        sysp = ((sysp + "\n\n") if sysp else "") + rule
+    return dict(kwargs, tool_choice={"type": "auto"}, system=sysp)
+
+
 def create(client, model=None, **kwargs):
-    """client.messages.create with the right model, recovering from a retired one."""
+    """client.messages.create with the right model, recovering from a retired one, and from a model that
+    won't take a forced tool_choice."""
     use = model or latest(client)
     try:
         return client.messages.create(model=use, **kwargs)
     except Exception as e:
+        if _forced_tool_refused(e, kwargs):
+            print("[claude_model] %s won't force a tool; asking with tool_choice auto" % use)
+            return create(client, use, **_auto_tool(kwargs))
         if not _is_missing_model(e):
             raise
         newest = latest(client, refresh=True)

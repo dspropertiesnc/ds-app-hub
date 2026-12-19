@@ -38,6 +38,19 @@ S = {
 
 S["h2"].keepWithNext = 1
 S["h3"].keepWithNext = 1
+S["task"] = ParagraphStyle("task", fontName="Helvetica-Bold", fontSize=9.8, leading=12.8)
+S["note"] = ParagraphStyle("note", fontName="Helvetica-Oblique", fontSize=9, leading=12, textColor=colors.HexColor("#333333"))
+S["room"] = ParagraphStyle("room", fontName="Helvetica-Bold", fontSize=11, leading=14, textColor=colors.white)
+S["statn"] = ParagraphStyle("sn", fontName="Helvetica-Bold", fontSize=16, leading=19, alignment=1)
+S["statl"] = ParagraphStyle("sl", fontName="Helvetica", fontSize=7.8, leading=10, alignment=1, textColor=MUTED)
+S["cap"] = ParagraphStyle("cap", fontName="Helvetica", fontSize=7.5, leading=9.5, textColor=MUTED)
+
+# John, Dec 18 2026: ** = High priority (red), * = Highly recommended (gold).
+PRIORITY = {2: ("HIGH PRIORITY", "#b3261e"), 1: ("HIGHLY RECOMMENDED", "#8a6420")}
+
+
+def _pill(text, bg):
+    return '<font name="Helvetica-Bold" size="7.2" color="#ffffff" backColor="%s">&nbsp;%s&nbsp;</font>' % (bg, escape(text))
 
 
 def _p(t, st="body"):
@@ -45,17 +58,59 @@ def _p(t, st="body"):
 
 
 def _thumb(path, w=2.15 * inch):
-    """A photo scaled to width w (kept small so a 40-photo report stays a few MB)."""
+    """A photo scaled to width w, as a small JPEG FILE next to the original (photos/thumbs/).
+    Given a file, reportlab copies the JPEG into the PDF as is. Given an in-memory image it decodes every photo
+    to raw pixels and holds them all until the PDF is written: about 3 MB a photo, which pushed a big inspection
+    past the server's 512 MB and restarted it (Dec 18 2026). Thumbnails are made once and reused."""
     try:
-        im = Image.open(path)
-        im.thumbnail((700, 700))
-        buf = io.BytesIO()
-        im.convert("RGB").save(buf, "JPEG", quality=70)
-        buf.seek(0)
-        h = w * im.height / im.width
-        return RLImage(buf, width=w, height=h)
+        tdir = os.path.join(os.path.dirname(path), "thumbs")
+        tpath = os.path.join(tdir, os.path.basename(path))
+        if not os.path.exists(tpath) or os.path.getmtime(tpath) < os.path.getmtime(path):
+            os.makedirs(tdir, exist_ok=True)
+            with Image.open(path) as im:
+                im.draft("RGB", (700, 700))
+                im.thumbnail((700, 700))
+                im.convert("RGB").save(tpath + ".tmp", "JPEG", quality=70)
+            os.replace(tpath + ".tmp", tpath)
+        with Image.open(tpath) as im:
+            iw, ih = im.size
+        return RLImage(tpath, width=w, height=w * ih / iw)
     except Exception:
         return None
+
+
+def _crop_thumb(path, w):
+    """Same as _thumb but center-cropped to 4:3, so tall and wide photos line up in a tidy grid."""
+    try:
+        tdir = os.path.join(os.path.dirname(path), "thumbs")
+        tpath = os.path.join(tdir, os.path.basename(path)[:-4] + "_43.jpg")
+        if not os.path.exists(tpath) or os.path.getmtime(tpath) < os.path.getmtime(path):
+            os.makedirs(tdir, exist_ok=True)
+            with Image.open(path) as im:
+                im.draft("RGB", (800, 800))
+                im = im.convert("RGB")
+                iw, ih = im.size
+                tw, th = (iw, iw * 3 // 4) if ih * 4 >= iw * 3 else (ih * 4 // 3, ih)
+                l, t = (iw - tw) // 2, (ih - th) // 2
+                im = im.crop((l, t, l + tw, t + th))
+                im.thumbnail((640, 480))
+                im.save(tpath + ".tmp", "JPEG", quality=72)
+            os.replace(tpath + ".tmp", tpath)
+        return RLImage(tpath, width=w, height=w * 0.75)
+    except Exception:
+        return None
+
+
+def _crop_grid(paths, cols, w, gap=4):
+    cells = [x for x in (_crop_thumb(p, w) for p in paths) if x]
+    if not cells:
+        return None
+    rows = [cells[i:i + cols] + [""] * (cols - len(cells[i:i + cols])) for i in range(0, len(cells), cols)]
+    t = Table(rows, colWidths=[w + gap] * cols, hAlign="LEFT")
+    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                           ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0),
+                           ("BOTTOMPADDING", (0, 0), (-1, -1), gap)]))
+    return t
 
 
 def _photo_grid(paths, cols=3, w=2.15 * inch):
@@ -130,10 +185,19 @@ def build(state, photo_dir, out_path, logo_path=None):
     flagged = len(walk) + len(adds)
     total = sum(len(s.get("items") or []) for s in state.get("sections") or [])
     na = sum(1 for s in state.get("sections") or [] for it in s.get("items") or [] if (marks.get(it["key"]) or {}).get("s") == "na")
-    story.append(Spacer(1, 6))
-    story.append(_p("%d items checked: %d need attention, %d N/A. %d supplies logged." % (
-        total, flagged, na, sum(int(x.get("qty") or 1) for x in state.get("supplies") or [] if not x.get("deleted"))),
-        "body"))
+    allf = walk + adds
+    stats = [(flagged, "NEED ATTENTION", "#1a1a1a"),
+             (sum(1 for l in allf if l["priority"] == 2), "HIGH PRIORITY", "#b3261e"),
+             (sum(1 for l in allf if l["priority"] == 1), "HIGHLY RECOMMENDED", "#8a6420"),
+             (sum(1 for l in allf if l["tc"]), "TENANT CHARGES", "#5a3d12")]
+    cells = [[Paragraph('<font color="%s">%d</font>' % (c, n), S["statn"]), Paragraph(lbl, S["statl"])] for n, lbl, c in stats]
+    st = Table([cells], colWidths=[7.3 * inch / 4] * 4)
+    st.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), SUB), ("BOX", (0, 0), (-1, -1), 0.6, RULE),
+                            ("LINEBEFORE", (1, 0), (-1, -1), 0.6, RULE), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                            ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 7)]))
+    story.append(Spacer(1, 10)); story.append(st); story.append(Spacer(1, 4))
+    story.append(_p("%d items checked, %d marked N/A, %d supplies logged." % (
+        total, na, sum(int(x.get("qty") or 1) for x in state.get("supplies") or [] if not x.get("deleted"))), "small"))
 
     # Unit data
     us = unit_summary(state)
@@ -155,7 +219,7 @@ def build(state, photo_dir, out_path, logo_path=None):
                              a["serial"], a["fuel"]])
         story.append(_table(rows, [2.0 * inch, 1.2 * inch, 1.6 * inch, 1.5 * inch, 0.8 * inch]))
     plate_photos = [ph(x) for a in us["appliances"] for x in a["photos"][-1:]] + [ph(x) for x in us["shutoff_photos"][:2]]
-    grid = _photo_grid([p for p in plate_photos if os.path.exists(p)], cols=4, w=1.6 * inch)
+    grid = _crop_grid([p for p in plate_photos if os.path.exists(p)], 5, 1.4 * inch)
     if grid:
         story.append(Spacer(1, 6)); story.append(_p("Labels and shutoff", "small")); story.append(grid)
 
@@ -166,24 +230,38 @@ def build(state, photo_dir, out_path, logo_path=None):
     by_room = {}
     for l in walk + adds:
         by_room.setdefault(l["room"], []).append(l)
+    TW, PW = 3.35 * inch, 3.95 * inch          # text column, photo column (3 photos across)
     for room, ls in by_room.items():
-        block = [_p(room, "h3")]
+        ls = sorted(ls, key=lambda l: -l["priority"])            # high priority first, order kept otherwise
+        bar = Table([[Paragraph(escape(room), S["room"])]], colWidths=[7.3 * inch])
+        bar.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), H2C), ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                                 ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
+        rows = []
         for l in ls:
-            bits = [escape(l["task"].rstrip(".") + ".")]
-            if l["qty"] and l["qty"] > 1:
-                bits.append("Qty %d." % l["qty"])
-            if l["note"]:
-                bits.append("<i>%s</i>" % escape(l["note"]))
+            left = []
+            tags = []
+            if l["priority"] in PRIORITY:
+                tags.append(_pill(*PRIORITY[l["priority"]]))
             if l["tc"]:
-                bits.append('<font color="#b3261e"><b>Tenant charge.</b></font>')
-            if l["priority"]:
-                bits.append("<b>%s</b>" % ("Urgent" if l["priority"] == 1 else "High priority"))
-            block.append(Paragraph(" ".join(bits), S["body"]))
-            g = _photo_grid([ph(x) for x in l["photos"][:6] if os.path.exists(ph(x))])
-            if g:
-                block.append(g)
-        story.append(KeepTogether(block[:2]) if len(block) > 1 else block[0])
-        story += block[2:]
+                tags.append(_pill("TENANT CHARGE", "#5a3d12"))
+            if l.get("added"):
+                tags.append(_pill("ADDED AFTER SCOPE", "#6b6b6b"))
+            if tags:
+                left.append(Paragraph("&nbsp;".join(tags), S["body"])); left.append(Spacer(1, 3))
+            left.append(Paragraph(escape(l["task"].rstrip(".") + ".") + (
+                ' <font name="Helvetica" color="#5f5f5f">(Qty %d)</font>' % l["qty"] if l["qty"] and l["qty"] > 1 else ""), S["task"]))
+            if l["note"]:
+                left.append(Spacer(1, 2)); left.append(Paragraph("Inspector: " + escape(l["note"]), S["note"]))
+            pics = _crop_grid([ph(x) for x in l["photos"][:6] if os.path.exists(ph(x))], 3, 1.25 * inch)
+            rows.append([left, pics or ""])
+        t = Table(rows, colWidths=[TW, PW])
+        t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                               ("RIGHTPADDING", (0, 0), (0, -1), 10), ("TOPPADDING", (0, 0), (-1, -1), 7),
+                               ("BOTTOMPADDING", (0, 0), (-1, -1), 5), ("LINEBELOW", (0, 0), (-1, -2), 0.5, RULE)]))
+        story.append(Spacer(1, 8))
+        bar.keepWithNext = 1             # a room heading never sits alone at the bottom of a page
+        story.append(bar)
+        story.append(t)
 
     # N/A items
     na_rows = [(s["name"], it["label"]) for s in state.get("sections") or [] for it in s.get("items") or []
@@ -208,10 +286,21 @@ def build(state, photo_dir, out_path, logo_path=None):
     rooms = [(s["name"], ov.get(s["id"]) or []) for s in state.get("sections") or [] if ov.get(s["id"])]
     if rooms:
         story.append(_p("Room photos", "h2"))
+        # one continuous grid, 4 across, each photo captioned with its room (no half-empty rows per room)
+        w = 1.76 * inch
+        tiles = []
         for name, pids in rooms:
-            g = _photo_grid([ph(x) for x in pids[:6] if os.path.exists(ph(x))])
-            if g:
-                story.append(KeepTogether([_p(name, "h3"), g]))
+            for i, x in enumerate(pid for pid in pids[:8] if os.path.exists(ph(pid))):
+                im = _crop_thumb(ph(x), w)
+                if im:
+                    tiles.append([im, Paragraph(escape(name) + ("" if i == 0 else " (%d)" % (i + 1)), S["cap"])])
+        if tiles:
+            rows = [tiles[i:i + 4] + [""] * (4 - len(tiles[i:i + 4])) for i in range(0, len(tiles), 4)]
+            g = Table(rows, colWidths=[w + 6] * 4, hAlign="LEFT")
+            g.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                   ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0),
+                                   ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
+            story.append(g)
 
     def footer(c, d):
         c.saveState(); c.setFont("Helvetica", 8); c.setFillColor(MUTED)

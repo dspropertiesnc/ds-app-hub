@@ -366,3 +366,21 @@ c.post("/makeready/api/save", json={"state": dict(base)})
 assert c.get("/makeready/api/load/" + sj).get_json()["state"]["suppliesEmailedAt"]
 assert c.post("/makeready/supplies/email", json={"job": sj, "target": "nobody"}).status_code == 400
 print("supplies checks OK")
+
+# A model that refuses a forced tool_choice gets the same tool with tool_choice auto (Dec 18 2026: label reading,
+# task wording and the RentCheck data extraction all broke on "type tool and any are not supported for this model").
+from tools import claude_model as _cm
+class _Msgs:
+    def __init__(self): self.calls = []
+    def create(self, **kw):
+        self.calls.append(kw)
+        if (kw.get("tool_choice") or {}).get("type") == "tool":
+            raise Exception("400 tool_choice: type \"tool\" and \"any\" are not supported for this model.")
+        return "ok"
+class _Cl:
+    def __init__(self): self.messages = _Msgs()
+_c = _Cl()
+assert _cm.create(_c, "m", max_tokens=5, tools=[{"name": "record_label"}], tool_choice={"type": "tool", "name": "record_label"},
+                  messages=[]) == "ok"
+assert _c.messages.calls[-1]["tool_choice"] == {"type": "auto"} and "record_label" in _c.messages.calls[-1]["system"]
+print("forced-tool fallback OK")
