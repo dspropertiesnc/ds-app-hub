@@ -634,6 +634,36 @@ def with_nick(name, nick):
     return "%s (%s)" % (name, nick) if nick else name
 
 
+# Bump when the checklist or unit-data blocks change, so inspections started on an older list get the new
+# checks and fields when they're opened or reopened (upgrade() below).
+VERSION = 3
+
+
+def upgrade(old_sections, profile=None, marks=None, custom=None):
+    """Today's checklist for this profile, keeping what was already done on an older one (John, Dec 18 2026):
+    every current section, item and unit-data block appears (answers carry over: keys don't change when the
+    wording doesn't); an old item that's no longer on the list stays only if it was flagged, and an old area
+    that no longer exists stays only if it holds a flagged item or an added item, so nothing on the scope is lost."""
+    new = build(profile)
+    marks, custom = marks or {}, custom or {}
+    flagged = lambda it: (marks.get(it.get("key")) or {}).get("s") == "flag"
+    olds = {s_.get("id"): s_ for s_ in old_sections or [] if isinstance(s_, dict)}
+    ids = set()
+    for s_ in new:
+        ids.add(s_["id"])
+        o = olds.get(s_["id"])
+        if o:
+            have = {i["key"] for i in s_["items"]}
+            s_["items"] = s_["items"] + [dict(i) for i in o.get("items") or [] if i.get("key") not in have and flagged(i)]
+    for sid, o in olds.items():
+        if sid in ids:
+            continue
+        keep = [dict(i) for i in o.get("items") or [] if flagged(i)]
+        if keep or custom.get(sid):
+            new.append(dict(o, items=keep, data=[], overview=False, v=VERSION))
+    return new
+
+
 def build(profile=None):
     """Return the concrete ordered section list for one property."""
     p = _prof(profile)
@@ -664,6 +694,8 @@ def build(profile=None):
         else:
             out.append(dict(base, id=sec["id"], name=sec["name"], items=_expand_items(sec["id"], sec["items"], p)))
     out = [s for s in out if s["items"]]
+    for s in out:
+        s["v"] = VERSION
     # Link room items to the whole-unit call that covers them.
     for s in out:
         for w in s["items"]:

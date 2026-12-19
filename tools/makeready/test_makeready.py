@@ -237,6 +237,28 @@ mN[byid["bed3"]["items"][0]["key"]] = {"s": "flag", "n": "hole in the wall"}
 docN, _ = sow.build_doc({"sections": secsN, "marks": mN, "profile": {}}, pdir, {}, by="room")
 assert any(g["name"] == "Bedroom 3 (front corner)" for s_ in docN["sections"] for g in s_["groups"])
 
+# An inspection started on an older checklist gets today's checks and unit-data blocks when reopened:
+# answers carry over, flagged items that left the checklist stay, unflagged ones go; gone areas stay only if used.
+cur = CL.build({"bedrooms": 1, "bathrooms": 1})
+oldsecs = [dict(s_, data=[], items=[dict(i) for i in s_["items"]]) for s_ in cur if s_["id"] != "exterior"]
+for s_ in oldsecs:
+    s_.pop("v", None)
+kp = next(s_ for s_ in oldsecs if s_["id"] == "kitchen_plumb")
+kp["items"].append({"key": "kitchen_plumb:old-flagged", "label": "Old flagged item", "hint": "", "fix": "Old fix.", "trade": CL.PLUMB})
+kp["items"].append({"key": "kitchen_plumb:old-ok", "label": "Old ok item", "hint": "", "fix": "x", "trade": CL.PLUMB})
+oldsecs.append({"id": "disposal", "zone": "Interior", "name": "Kitchen: Disposal", "overview": False, "items": [
+    {"key": "disposal:jammed", "label": "Disposal runs", "hint": "", "fix": "Repair disposal.", "trade": CL.PLUMB}]})
+oldsecs.append({"id": "gone", "zone": "Interior", "name": "Gone area", "overview": False, "items": [
+    {"key": "gone:x", "label": "x", "hint": "", "fix": "x", "trade": CL.HANDY}]})
+mk = {"kitchen_plumb:old-flagged": {"s": "flag", "n": "leak"}, "kitchen_plumb:old-ok": {"s": "ok"}, "disposal:jammed": {"s": "flag", "n": "stuck"}}
+up = c.post("/makeready/sections", json={"profile": {"bedrooms": 1, "bathrooms": 1}, "sections": oldsecs, "marks": mk, "custom": {}}).get_json()["sections"]
+ub = {s_["id"]: s_ for s_ in up}
+assert all(s_["v"] == CL.VERSION for s_ in up) and "exterior" in ub and any(d["kind"] == "appliance" for d in ub["range"]["data"])
+kk = [i["key"] for i in ub["kitchen_plumb"]["items"]]
+assert "kitchen_plumb:old-flagged" in kk and "kitchen_plumb:old-ok" not in kk
+assert [i["key"] for i in ub["disposal"]["items"]] == ["disposal:jammed"] and "gone" not in ub
+assert "const CL_VERSION=%d;" % CL.VERSION in c.get("/makeready/").get_data(as_text=True)
+
 # whole-unit repaint covers every room's paint/patch items
 secs3 = CL.build({"bedrooms": 2})
 whole = next(i for i in secs3[0]["items"] if i["label"].startswith("Whole interior needs paint"))

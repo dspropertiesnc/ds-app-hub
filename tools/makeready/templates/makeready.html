@@ -385,6 +385,7 @@ const LS='mr_state_v2', LSME='mr_me';
 const PROFILE={{ profile|tojson }};
 const TRADES={{ trades|tojson }};
 const SUPPLIES={{ supplies|tojson }};
+const CL_VERSION={{ cl_version|tojson }};
 
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
@@ -449,7 +450,7 @@ async function openJob(job){
     ['marks','overview','custom'].forEach(k=>{ state[k]=state[k]||{}; }); state.addenda=state.addenda||[]; state.supplies=state.supplies||[];
     state.unit=state.unit||{}; state.unit.filters=state.unit.filters||[]; state.unit.appl=state.unit.appl||{};
     try{ localStorage.setItem(LS, JSON.stringify(Object.assign({},state,{_view:view,_dirty:false}))); }catch(e){}
-    if(state.completedAt) openDone(); else if(state.sections&&state.sections.length){ show('walk'); renderWalk(); } else { fillSetup(); show('setup'); }
+    if(state.completedAt) openDone(); else if(state.sections&&state.sections.length){ await upgradeIfOld(); show('walk'); renderWalk(); } else { fillSetup(); show('setup'); }
   }catch(e){ alert('Could not open that inspection: '+e.message); }
 }
 $('newbtn').onclick=()=>{ state=blank(); state.inspector=me(); pm={}; fillSetup(); show('setup'); };
@@ -494,7 +495,7 @@ $('startbtn').onclick=async()=>{
   if(state.sections && state.started && !confirm('Rebuild the checklist from these answers? Items you already checked keep their answers.')) return;
   const b=$('startbtn'); b.disabled=true; b.innerHTML='<span class="spin"></span>Building your checklist…';
   try{
-    const r=await fetch('sections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:state.profile})});
+    const r=await fetch('sections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(rebuildBody())});
     const j=await r.json();
     const curId=state.sections&&state.sections[state.idx]?state.sections[state.idx].id:null;
     state.sections=j.sections; state.started=true;
@@ -765,8 +766,20 @@ function openAreaSheet(){
   $('areasheet').classList.remove('hide');
 }
 function closeAreaSheet(){ $('areasheet').classList.add('hide'); }
+function rebuildBody(){ return {profile:state.profile, sections:state.sections||null, marks:state.marks||{}, custom:state.custom||{}}; }
+// An inspection started on an older checklist gets today's checks and fields (model numbers, filters...) when it's
+// opened or reopened. Answers carry over; flagged items that left the checklist stay.
+async function upgradeIfOld(){
+  if(state.completedAt||!(state.sections||[]).length) return false;
+  if(state.sections.every(s=>s.v===CL_VERSION)) return false;
+  try{
+    const cur=(state.sections[state.idx]||{}).id;
+    const {kept}=await rebuild(cur); state.idx=Math.max(0,kept); save();
+    return true;
+  }catch(e){ return false; }
+}
 async function rebuild(keepId){
-  const r=await fetch('sections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:state.profile})});
+  const r=await fetch('sections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(rebuildBody())});
   const j=await r.json(); if(!r.ok||!j.sections) throw new Error(j.error||'could not rebuild');
   const before=new Set((state.sections||[]).map(x=>x.id));
   state.sections=j.sections;
@@ -1107,7 +1120,7 @@ async function gen(by){
       ' + '+j.standard+' standard turn lines'+(j.tc?' · '+j.tc+' tenant charge':'')+(j.added?' · '+j.added+' added after scope':'')+(j.done?' · '+j.done+' of '+j.all+' done':'')+'</div>';
     h+='<div class="dl"><a href="'+j.url+'">Download Word (.docx)</a></div>';
     h+='<div class="emailhead">Email a copy</div><div class="emailrow">';
-    ['info','admin','john','alina'].forEach(t=>{ h+='<button class="emailbtn" data-t="'+t+'">'+t+'@dspropertiesnc.com</button>'; });
+    ['info','admin','support','operations','john','alina'].forEach(t=>{ h+='<button class="emailbtn" data-t="'+t+'">'+t+'@dspropertiesnc.com</button>'; });
     h+='</div><div class="customrow"><input id="customemail" type="email" inputmode="email" placeholder="Or a contractor\'s email…"><button class="emailbtn" id="customsend">Send</button></div><div id="emailmsg"></div></div>';
     res.innerHTML=h;
     res.querySelectorAll('.emailbtn[data-t]').forEach(x=>x.onclick=()=>sendEmail(by,{target:x.dataset.t},x));
@@ -1212,7 +1225,9 @@ $('a-save').onclick=async()=>{
 $('reopenbtn').onclick=async()=>{
   if(!confirm('Reopen the walkthrough? This removes the completed stamp until it is completed again, and the reopen is logged.')) return;
   await fetch('api/reopen',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job:state.job,by:me()})});
-  state.completedAt=null; save(); show('walk'); renderWalk();
+  state.completedAt=null; save();
+  const up=await upgradeIfOld(); show('walk'); renderWalk();
+  if(up) alert('This inspection was started before the latest checklist update, so the new checks and the unit info (appliance model numbers, filters, water shutoff, gas or electric) were added. Everything already answered is kept.');
 };
 $('donehome').onclick=()=>{ show('home'); loadList(); };
 document.querySelectorAll('.archivebtn').forEach(b=>b.onclick=async()=>{

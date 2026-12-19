@@ -94,14 +94,17 @@ def _photo_meta(job):
 # --------------------------------------------------------------------------
 @bp.route("/")
 def index():
-    return render_template("makeready.html", profile=CL.PROFILE, trades=CL.TRADES, supplies=CL.SUPPLIES)
+    return render_template("makeready.html", profile=CL.PROFILE, trades=CL.TRADES, supplies=CL.SUPPLIES, cl_version=CL.VERSION)
 
 
 @bp.route("/sections", methods=["POST"])
 def sections():
     data = request.get_json(silent=True) or {}
     prof = data.get("profile") or {}
-    secs = CL.build(prof)
+    if data.get("sections"):          # rebuilding an inspection already under way: keep what was done
+        secs = CL.upgrade(data.get("sections"), prof, data.get("marks"), data.get("custom"))
+    else:
+        secs = CL.build(prof)
     return jsonify({"sections": secs, "total": CL.total_items(secs),
                     "standard": [t for t, _, con in CL.standard_lines(prof) if con]})
 
@@ -630,6 +633,8 @@ EMAIL_TARGETS = {
     "admin": ["admin@dspropertiesnc.com"],
     "john": ["john@dspropertiesnc.com"],
     "alina": ["alina@dspropertiesnc.com"],
+    "support": ["support@dspropertiesnc.com"],
+    "operations": ["operations@dspropertiesnc.com"],
 }
 
 
