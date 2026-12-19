@@ -112,7 +112,7 @@ done_at = r.get_json()["completedAt"]
 assert _sent["to"] == ["signed@dspropertiesnc.com"] and _sent["subj"] == "Make-Ready Inspection Report: 123 Test St"
 assert os.path.basename(_sent["path"]).startswith("Make-Ready Inspection - ") and _sent["path"].endswith(" - 123 Test St.pdf")
 assert _sent["mime"] == ("application", "pdf") and open(_sent["path"], "rb").read(4) == b"%PDF"
-assert "Work Orders, Inspections" in _sent["body"] and "Filter 2: 20x20x1, Bedroom 1 wall" in _sent["body"]
+assert "Work Orders, Inspections > Unit Turn " in _sent["body"] and "Filter 2: 20x20x1, Bedroom 1 wall" in _sent["body"]
 assert "Over-the-range microwave: none in unit" in _sent["body"]
 summ = _fm.call_args[0][3]
 assert summ["water_shutoff"] == "Crawlspace, left of the access door" and len(summ["filters"]) == 2

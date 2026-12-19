@@ -347,13 +347,19 @@ FILE_TO = [a.strip() for a in os.getenv("MAKEREADY_FILE_TO", "signed@dspropertie
 FILE_ASYNC = True
 
 
+def unit_turn_folder(st):
+    """'Unit Turn MM-YYYY' for the month the inspection was completed (Eastern), D&S's Drive folder for a turn."""
+    mm, dd, yyyy = (sow.fmt_date(st.get("completedAt") or sow.now_iso()).split("/") + ["", "", ""])[:3]
+    return "Unit Turn %s-%s" % (mm, yyyy)
+
+
 def _filing_email(st, us, name):
     addr = st.get("address") or "the property"
     lines = ["Make-Ready Inspection report for %s, completed %s by %s." % (
         addr, sow.fmt_ts(st.get("completedAt")), st.get("inspector") or st.get("completedBy") or "the inspector"), "",
         "FILING: save the attached PDF as \"%s\" in the shared drive People & Property Files > -Properties- > "
-        "%s > Work Orders, Inspections (or Inspections if that's the folder the property has). Nothing else to do: "
-        "the hub already entered the unit data in Rentvine." % (name, addr), "", "Unit data:"]
+        "%s > Work Orders, Inspections > %s (create that folder if it isn't there). Nothing else to do: "
+        "the hub already entered the unit data in Rentvine." % (name, addr, unit_turn_folder(st)), "", "Unit data:"]
     for i, f in enumerate(us["filters"]):
         lines.append("  Filter %d: %s, %s" % (i + 1, f["size"], f["location"]))
     lines.append("  Water shutoff: %s" % (us["water_shutoff"] or "not recorded"))
