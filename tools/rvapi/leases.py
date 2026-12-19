@@ -5,6 +5,7 @@
                       POST /leases/{leaseID}/tenants, DELETE /leases/{leaseID}/tenants/{leaseTenantID}
   Portal invites      POST /contacts/{contactID}/portals/invitations {email}
   Money in            POST /accounting/leases/{leaseID}/charges, POST /accounting/leases/{leaseID}/payments,
+                      GET|POST|DELETE /accounting/leases/charges/{transactionID} (read, edit, void a charge),
                       GET /accounting/deposits/transactions/undeposited, POST /accounting/deposits, GET deposit
   Lease setup         POST /leases (create, with tenants, recurring charges, move-in charges, household),
                       POST /leases/{leaseID} (update), POST /leases/{leaseID}/status,
@@ -21,7 +22,8 @@ occupants: name, dateOfBirth).
 Safety nets:
   * Every create that moves money or makes a record takes an idempotency_key; a repeat call with the same key returns
     the first result and makes nothing new.
-  * Removes and deletes need confirm=true.
+  * Removes, deletes and voids need confirm=true. A charge with a receipt applied is never voided or cut below
+    what's been paid on it.
   * Charges are posted with tenant notification off, payments with the emailed receipt off, unless asked.
   * Portal invites need email_confirmed=true (D&S invites only confirmed emails) and refuse an email that isn't on
     the contact.
@@ -442,6 +444,81 @@ def create_lease_charge(a):
            "url": lease_url(lease_id)}
     _remember("lease_charge", key, out)
     return out
+
+
+def _charge(tid):
+    resp = request("GET", "/accounting/leases/charges/%s" % tid)
+    t = _find(resp, "transaction") or resp
+    if not isinstance(t, dict) or not t.get("transactionID"):
+        raise ValueError("transaction %s isn't a lease charge" % tid)
+    if str(t.get("transactionTypeID")) not in ("1", "None"):
+        raise ValueError("transaction %s is not a lease charge (type %s)" % (tid, t.get("transactionTypeID")))
+    return t
+
+
+def _charge_view(t):
+    return {"transaction_id": t.get("transactionID"), "lease_id": t.get("leaseID"), "amount": t.get("amount"),
+            "amount_paid": t.get("amountPaid"), "date_posted": t.get("datePosted"),
+            "charge_account_id": t.get("chargeAccountID"), "description": t.get("description"),
+            "voided": str(t.get("isVoided") or "0") not in ("0", "", "False", "None")}
+
+
+def _charge_checks(t, a):
+    if a.get("lease_id") not in (None, "") and str(t.get("leaseID")) != str(_id(a.get("lease_id"), "lease_id")):
+        raise ValueError("charge %s is on lease %s, not lease %s" % (t.get("transactionID"), t.get("leaseID"),
+                                                                    a.get("lease_id")))
+    if _charge_view(t)["voided"]:
+        raise ValueError("charge %s is already voided" % t.get("transactionID"))
+
+
+def update_lease_charge(a):
+    """Edit a lease charge's amount, description, date or account (Rentvine's 'edit lease charge')."""
+    tid = _id(a.get("transaction_id"), "transaction_id")
+    t = _charge(tid)
+    _charge_checks(t, a)
+    body = {"datePosted": t.get("datePosted"), "amount": t.get("amount"),
+            "chargeAccountID": t.get("chargeAccountID"), "description": t.get("description")}
+    changed = []
+    if a.get("amount") not in (None, ""):
+        body["amount"] = _money(a.get("amount"), "amount")
+        changed.append("amount")
+    if a.get("description") not in (None, ""):
+        body["description"] = str(a.get("description")).strip()
+        changed.append("description")
+    if a.get("date_posted") not in (None, ""):
+        body["datePosted"] = _date(a.get("date_posted"), "date_posted")
+        changed.append("date_posted")
+    if a.get("charge_account_id") not in (None, ""):
+        body["chargeAccountID"] = _id(a.get("charge_account_id"), "charge_account_id")
+        changed.append("charge_account_id")
+    if not changed:
+        raise ValueError("nothing to change: pass amount, description, date_posted or charge_account_id")
+    paid = float(t.get("amountPaid") or 0)
+    if float(body["amount"]) < paid:
+        raise ValueError("charge %s already has %.2f paid on it; reallocate the receipt in Rentvine before cutting "
+                         "it to %s" % (tid, paid, body["amount"]))
+    request("POST", "/accounting/leases/charges/%s" % tid, None, body)
+    after = _charge(tid)
+    return {"updated": changed, "before": _charge_view(t), "after": _charge_view(after),
+            "url": lease_url(t.get("leaseID"))}
+
+
+def void_lease_charge(a):
+    """Void a lease charge (kept in history as voided). Refuses a charge with any receipt applied."""
+    tid = _id(a.get("transaction_id"), "transaction_id")
+    if a.get("confirm") is not True:
+        raise ValueError("void needs confirm=true")
+    t = _charge(tid)
+    _charge_checks(t, a)
+    if float(t.get("amountPaid") or 0) > 0:
+        raise ValueError("charge %s has %s paid on it; Rentvine won't void it until that receipt is reallocated"
+                         % (tid, t.get("amountPaid")))
+    request("DELETE", "/accounting/leases/charges/%s" % tid)
+    after = _charge(tid)
+    view = _charge_view(after)
+    if not view["voided"]:
+        raise RentvineError("Rentvine accepted the void but charge %s still shows as active" % tid)
+    return {"voided": True, "charge": view, "url": lease_url(t.get("leaseID"))}
 
 
 def record_lease_payment(a):

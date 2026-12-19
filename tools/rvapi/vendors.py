@@ -12,8 +12,9 @@ Documented at docs.rentvine.com (Vendors > Create Vendor), checked Dec 18, 2026:
 Deliberately left out: the tax identifier (SSN/EIN) and bank details. Those don't pass through a chat; the team
 enters them in Rentvine from the W-9 and direct deposit form.
 
-Trades: Rentvine doesn't document a way to set them through the API. vendor_trade_ids is sent as vendorTradeIDs
-and read back; if Rentvine ignores it, the result says so and the team adds the trade on the vendor page.
+Trades: not in the published docs. The vendor page's "Add Maintenance Category" posts
+  POST /contacts/vendor-trades {contactID, vendorTradeID}   (seen Dec 18, 2026; read back as contactVendorTrade)
+so trades are added one by one after the vendor is made, and checked on read-back.
 """
 import re
 from . import client
@@ -106,9 +107,6 @@ def build_body(a):
                               "city": str(addr.get("city") or "").strip(),
                               "stateID": str(addr.get("state") or "").strip().upper()[:2],
                               "postalCode": str(addr.get("postal_code") or "").strip()}]
-    trades = [_id(t, "vendor_trade_ids") for t in (a.get("vendor_trade_ids") or [])]
-    if trades:
-        body["vendorTradeIDs"] = trades
     files = [_id(f, "attachment_file_ids") for f in (a.get("attachment_file_ids") or [])]
     if files:
         body["attachments"] = files
@@ -190,6 +188,20 @@ def missing_items(c, trades):
     return out
 
 
+def add_trades(cid, trade_ids):
+    """Add maintenance categories (trades) to a vendor; skips ones it already has. Returns (trades now, unsaved)."""
+    cid = _id(cid, "contact_id")
+    want = [_id(t, "vendor_trade_ids") for t in trade_ids or []]
+    _, have = get_vendor(cid)
+    have_ids = {str(t["vendor_trade_id"]) for t in have}
+    for t in want:
+        if t not in have_ids:
+            request("POST", "/contacts/vendor-trades", None, {"contactID": cid, "vendorTradeID": t})
+    _, now = get_vendor(cid)
+    got = {str(t["vendor_trade_id"]) for t in now}
+    return now, [t for t in want if t not in got]
+
+
 def create_vendor(a):
     """Create a vendor. Idempotent on idempotency_key; refuses when a vendor with the same name, email or phone
     exists (active or inactive) unless allow_duplicate."""
@@ -197,6 +209,7 @@ def create_vendor(a):
     if prior:
         return _repeat(prior)
     body = build_body(a)
+    trade_ids = [_id(t, "vendor_trade_ids") for t in (a.get("vendor_trade_ids") or [])]
     same = find_matches(body["name"], [e["email"] for e in body.get("emails", [])],
                         [p["phone"] for p in body.get("phones", [])], [body.get("payeeName") or ""])
     if same and not a.get("allow_duplicate"):
@@ -206,7 +219,7 @@ def create_vendor(a):
                          % "; ".join("%s #%s%s (%s)" % (s["name"], s["contact_id"], "" if s["active"] else
                                                           " INACTIVE", s["url"]) for s in same))
     if a.get("dry_run"):
-        return {"dry_run": True, "would_post": body, "matches": same}
+        return {"dry_run": True, "would_post": body, "trades_to_add": trade_ids, "matches": same}
     resp = request("POST", BASE, None, body)
     cid = _find(resp, "contactID")
     if not cid:
@@ -223,12 +236,16 @@ def create_vendor(a):
             wrong[k] = {"sent": body[k], "saved": c.get(k)}
     if wrong:
         out["not_saved_as_sent"] = wrong
-    if body.get("vendorTradeIDs"):
-        got = {str(t["vendor_trade_id"]) for t in trades}
-        unsaved = [t for t in body["vendorTradeIDs"] if t not in got]
+    if trade_ids:
+        try:
+            trades, unsaved = add_trades(cid, trade_ids)
+            out["trades"] = trades
+        except client.RentvineError as e:
+            unsaved = trade_ids
+            out["trades_error"] = str(e)[:300]
         if unsaved:
             out["trades_not_saved"] = unsaved
-            out["trades_note"] = ("Rentvine's API didn't take the trade. Add it on the vendor page (Edit > Trades): "
+            out["trades_note"] = ("Add it on the vendor page (Maintenance Categories > Add Maintenance Category): "
                                   + out["url"])
     out["still_missing"] = missing_items(c, trades)
     _remember("vendor", key, out)
@@ -245,8 +262,7 @@ TOOLS = [
                     "from the W-9 and direct deposit form. Refuses when a vendor with the same name, email or phone "
                     "already exists, active or inactive, unless allow_duplicate. Idempotent on idempotency_key. "
                     "dry_run shows the request and any matches. Trades (vendor_trade_ids from the Rentvine "
-                    "connector's list_vendor_trades) are tried and checked; if Rentvine ignores them the result "
-                    "says so. Returns the vendor id, link, what was saved and still_missing (tax id, COI, direct "
+                    "connector's list_vendor_trades) are added after the vendor is made and checked. Returns the vendor id, link, what was saved and still_missing (tax id, COI, direct "
                     "deposit, trade). To attach the W-9 afterwards: rentvine_start_upload with object_type "
                     "'contact' and the new id.",
      "inputSchema": {"type": "object", "required": ["idempotency_key", "name"],
@@ -281,6 +297,14 @@ TOOLS = [
                          "attachment_file_ids": {"type": "array", "items": {"type": ["integer", "string"]},
                                                  "description": "Ids of files already in Rentvine."},
                          "allow_duplicate": {"type": "boolean"}, "dry_run": {"type": "boolean"}}}},
+    {"name": "rentvine_add_vendor_trades",
+     "description": "Add maintenance categories (trades) to an existing vendor, e.g. 24 Parking Lots/Driveways, 26 "
+                    "Plumbing (ids from the Rentvine connector's list_vendor_trades). Skips trades it already has and "
+                    "reads the vendor back. Never removes a trade.",
+     "inputSchema": {"type": "object", "required": ["contact_id", "vendor_trade_ids"],
+                     "properties": {"contact_id": {"type": ["integer", "string"]},
+                                    "vendor_trade_ids": {"type": "array", "minItems": 1,
+                                                         "items": {"type": ["integer", "string"]}}}}},
     {"name": "rentvine_get_vendor",
      "description": "One vendor with its trades, insurance, payout type, whether a tax id is on file (never the id "
                     "itself), and still_missing: what the profile lacks (tax id, COI, direct deposit, trade).",
@@ -293,6 +317,13 @@ NAMES = {t["name"] for t in TOOLS}
 def call(name, a):
     if name == "rentvine_create_vendor":
         return create_vendor(a)
+    if name == "rentvine_add_vendor_trades":
+        trades, unsaved = add_trades(a.get("contact_id"), a.get("vendor_trade_ids"))
+        out = {"contact_id": int(_id(a.get("contact_id"), "contact_id")), "trades": trades,
+               "url": vendor_url(a.get("contact_id"))}
+        if unsaved:
+            out["trades_not_saved"] = unsaved
+        return out
     if name == "rentvine_get_vendor":
         c, trades = get_vendor(a.get("contact_id"))
         if not c.get("contactID"):

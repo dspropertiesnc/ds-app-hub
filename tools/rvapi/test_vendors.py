@@ -50,10 +50,13 @@ class FakeRV:
                 if k in body:
                     c[k] = body[k]
             self.rows.append(c)
-            if self.takes_trades:
-                self.trades[str(self.next)] = body.get("vendorTradeIDs") or []
             self.next += 1
             return 200, {"contact": c}
+        if path == "/contacts/vendor-trades" and method == "POST":
+            if not self.takes_trades:
+                return 422, '{"error":"nope"}'
+            self.trades.setdefault(body["contactID"], []).append(body["vendorTradeID"])
+            return 200, {"contactVendorTrade": body}
         if path.startswith("/vendors/") and method == "GET":
             cid = path.rsplit("/", 1)[1]
             for c in self.rows:
@@ -88,7 +91,6 @@ class TestVendors(unittest.TestCase):
         self.assertEqual(b["phones"], [{"phone": "+13365550100"}])
         self.assertEqual(b["addresses"][0]["stateID"], "NC")
         self.assertEqual(b["payoutTypeID"], "2")
-        self.assertEqual(b["vendorTradeIDs"], ["24"])
         self.assertEqual(b["taxFormTypeID"], "1")
         for bad in ({"name": ""}, {"phone": "555-0100"}, {"email": "nope"}, {"payout_type_id": 3},
                     {"tax_identifier": "12-3456789"}, {"liability_insurance_expires_date": "11/14/27"}):
@@ -106,15 +108,24 @@ class TestVendors(unittest.TestCase):
         self.assertNotIn("not_saved_as_sent", out)
         self.assertNotIn("trades_not_saved", out)
         self.assertIn("tax id (from the W-9)", out["still_missing"])
+        self.assertEqual(out["trades"][0]["vendor_trade_id"], 24)
         self.assertTrue(again["duplicate_call"])
-        self.assertEqual(len(fake.posts()), 1)
+        self.assertEqual([p[1] for p in fake.posts()], ["/vendors", "/contacts/vendor-trades"])
 
     def test_trades_ignored_is_reported(self):
         fake = FakeRV(takes_trades=False)
         with mock.patch.object(client, "_once", fake):
             out = mcp.call("rentvine_create_vendor", ARGS)
         self.assertEqual(out["trades_not_saved"], ["24"])
-        self.assertIn("trade", out["still_missing"])
+        self.assertIn("trades_error", out)
+
+    def test_add_trades_skips_existing(self):
+        fake = FakeRV([contact(791, "Liberty")], takes_trades=True)
+        fake.trades["791"] = ["24"]
+        with mock.patch.object(client, "_once", fake):
+            out = mcp.call("rentvine_add_vendor_trades", {"contact_id": 791, "vendor_trade_ids": [24, 3]})
+        self.assertEqual([t["vendor_trade_id"] for t in out["trades"]], [24, 3])
+        self.assertEqual([p[3] for p in fake.posts()], [{"contactID": "791", "vendorTradeID": "3"}])
 
     def test_existing_vendor_blocked_even_inactive(self):
         fake = FakeRV([contact(150, "Liberty NC Concrete LLC", active="0")])

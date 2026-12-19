@@ -69,6 +69,22 @@ TOOLS = [
                      "properties": {"idempotency_key": KEY, "lease_id": ID, "charge_account_id": ID, "amount": MONEY,
                                     "date_posted": DATE, "description": {"type": "string"},
                                     "notify_tenant": {"type": "boolean"}}}},
+    {"name": "rentvine_update_lease_charge",
+     "description": "Edit a lease charge: amount, description, date_posted or charge_account_id (only the fields "
+                    "given change). Refuses a voided charge, or an amount below what's already been paid on it. "
+                    "Returns the charge before and after.",
+     "inputSchema": {"type": "object", "required": ["transaction_id"],
+                     "properties": {"transaction_id": {**ID, "description": "The charge's transaction id"},
+                                    "lease_id": {**ID, "description": "Optional check: the lease it must be on"},
+                                    "amount": MONEY, "description": {"type": "string"}, "date_posted": DATE,
+                                    "charge_account_id": ID}}},
+    {"name": "rentvine_void_lease_charge",
+     "description": "Void a lease charge posted in error (Rentvine keeps it in history as voided). Needs "
+                    "confirm=true. Refuses a charge with any receipt applied: reallocate the receipt first.",
+     "inputSchema": {"type": "object", "required": ["transaction_id", "confirm"],
+                     "properties": {"transaction_id": {**ID, "description": "The charge's transaction id"},
+                                    "lease_id": {**ID, "description": "Optional check: the lease it must be on"},
+                                    "confirm": CONFIRM}}},
     {"name": "rentvine_record_lease_payment",
      "description": "Record a receipt (money received) on a lease, applied to specific charges (apply_to) or "
                     "oldest-first (apply_automatically). bank_account_id is the account the money went into: "
@@ -204,6 +220,10 @@ def call(name, a):
         return leases.portal_invite(a)
     if name == "rentvine_create_lease_charge":
         return leases.create_lease_charge(a)
+    if name == "rentvine_update_lease_charge":
+        return leases.update_lease_charge(a)
+    if name == "rentvine_void_lease_charge":
+        return leases.void_lease_charge(a)
     if name == "rentvine_record_lease_payment":
         return leases.record_lease_payment(a)
     if name == "rentvine_list_undeposited":
