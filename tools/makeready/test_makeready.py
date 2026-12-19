@@ -384,3 +384,20 @@ assert _cm.create(_c, "m", max_tokens=5, tools=[{"name": "record_label"}], tool_
                   messages=[]) == "ok"
 assert _c.messages.calls[-1]["tool_choice"] == {"type": "auto"} and "record_label" in _c.messages.calls[-1]["system"]
 print("forced-tool fallback OK")
+
+# "Couldn't find it" on the shutoff, an appliance or the filters, and "Not sure" for gas or electric (Dec 18 2026):
+# the inspection can complete; the report and the office email say so; nothing goes to Rentvine for them.
+from tools.makeready import report as _rep
+_secs = CL.build({"bedrooms": 1})
+_specs = {d["id"]: d for s_ in _secs for d in s_["data"]}
+_u = {"filters_nf": True, "water_shutoff": {"v": "", "nf": True},
+      "appl": {"water_heater": {"nf": True}, "hvac_in": {"model": "X1", "fuel": "Not sure"}}}
+assert CL.data_missing(_specs["filters"], _u) == [] and CL.data_missing(_specs["water_shutoff"], _u) == []
+assert CL.data_missing(_specs["water_heater"], _u) == [] and CL.data_missing(_specs["hvac_in"], _u) == []
+_us = _rep.unit_summary({"sections": _secs, "unit": _u})
+assert _us["filters_notfound"] and _us["water_shutoff_notfound"] and _us["filters"] == []
+_wh = next(a for a in _us["appliances"] if a["id"] == "water_heater"); _hi = next(a for a in _us["appliances"] if a["id"] == "hvac_in")
+assert _wh["notfound"] and _hi["fuel"] == "" and _hi["fuel_unsure"]
+_body = _mr._filing_email({"address": "1 A St", "completedAt": "2026-12-19T03:00:00+00:00"}, _us, "x.pdf")
+assert "Water shutoff: couldn't find it" in _body and "Water heater: couldn't find it" in _body and "fuel not sure" in _body
+print("not-found checks OK")

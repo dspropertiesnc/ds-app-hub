@@ -510,21 +510,25 @@ def data_specs(sec_id, p):
 def data_missing(spec, unit):
     """What's still needed for one data block (empty list = done). unit = state["unit"]."""
     unit = unit or {}
+    # "Couldn't find it" (John, Dec 18 2026): the inspector can't always find the shutoff, a label or the filters.
+    # Marking it lets the inspection complete; the report and the office email list it as not found.
     if spec["kind"] == "filters":
+        if unit.get("filters_nf"):
+            return []
         rows = [f for f in (unit.get("filters") or []) if (f.get("size") or "").strip() or (f.get("location") or "").strip()]
         if not rows:
             return ["HVAC filter size and location"]
         return ["Filter %d: %s" % (i + 1, "size" if not (f.get("size") or "").strip() else "location")
                 for i, f in enumerate(rows) if not ((f.get("size") or "").strip() and (f.get("location") or "").strip())]
     if spec["kind"] == "text":
-        v = (unit.get(spec["id"]) or {}).get("v") or ""
-        return [] if v.strip() else [spec["name"]]
+        t = unit.get(spec["id"]) or {}
+        return [] if (t.get("v") or "").strip() or t.get("nf") else [spec["name"]]
     a = (unit.get("appl") or {}).get(spec["id"]) or {}
-    if a.get("none"):
+    if a.get("none") or a.get("nf"):
         return []
     out = []
     if not ((a.get("model") or "").strip() or a.get("noplate")):
-        out.append("%s model number (photo the label, or tick none in unit / can't read it)" % spec["name"])
+        out.append("%s model number (photo the label, or tick none in unit / can't read it / couldn't find it)" % spec["name"])
     if spec.get("fuel") and not a.get("fuel"):
         out.append("%s: gas or electric" % spec["name"])
     return out
