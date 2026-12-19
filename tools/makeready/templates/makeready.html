@@ -292,6 +292,11 @@
 <!-- ============ FINISH ============ -->
 <section id="v-finish" class="hide">
   <h2 style="font-size:18px;margin:6px 0 2px">Finish the inspection</h2>
+  <div class="card" id="finaddr">
+    <label class="f" style="margin-top:0">Property address</label>
+    <input type="text" id="finaddress" autocapitalize="words" placeholder="e.g. 5401 Guida Dr">
+    <div class="hint" id="finrv" style="margin-top:6px"></div>
+  </div>
   <div id="missbox"></div>
   <div class="card" id="finsup"></div>
   <label class="f">Notes for the Scope of Work <span class="hint">Optional</span></label>
@@ -1046,7 +1051,22 @@ function missingList(){
   });
   return out;
 }
-function openFinish(){ show('finish'); $('extranotes').value=state.extra||''; renderFinish(); renderFinSup(); }
+function openFinish(){ show('finish'); $('extranotes').value=state.extra||''; $('finaddress').value=state.address||''; checkRv(); renderFinish(); renderFinSup(); }
+// Fix the address before completing (John, Dec 18 2026): it names the report and the Drive filing, and it has to
+// find the property in Rentvine for the unit data to go in.
+let rvTimer=null;
+function checkRv(){
+  const a=(state.address||'').trim(), el=$('finrv');
+  if(!a){ el.textContent=''; return; }
+  el.textContent='Checking Rentvine…';
+  fetch('api/rvmatch?address='+encodeURIComponent(a)).then(r=>r.json()).then(j=>{
+    if((state.address||'').trim()!==a) return;
+    if(j.matched) el.innerHTML='<span style="color:#2e7d4f">✓ Found in Rentvine: '+esc(j.address)+'</span>. The unit info goes there on complete.';
+    else if(j.matched===false) el.innerHTML='<span style="color:#b3261e">No Rentvine property matches this address.</span> Check the house number and street, or the unit info won\'t reach Rentvine.';
+    else el.textContent='Couldn\'t check Rentvine right now ('+(j.detail||'try again')+').';
+  }).catch(()=>{ el.textContent='Couldn\'t check Rentvine right now.'; });
+}
+$('finaddress').addEventListener('input',()=>{ state.address=$('finaddress').value.trim(); save(); clearTimeout(rvTimer); rvTimer=setTimeout(checkRv,700); });
 function renderFinish(list){
   const miss=list||missingList(); const box=$('missbox');
   if(!miss.length){ box.innerHTML='<div class="stamp">Everything is checked, every flag has a note or photo, and every room has a photo. Ready to complete.</div>'; $('completebtn').disabled=false; return; }
@@ -1061,6 +1081,7 @@ $('extranotes').addEventListener('input',()=>{ state.extra=$('extranotes').value
 $('backtowalk').onclick=()=>{ show('walk'); renderWalk(); };
 $('completebtn').onclick=async()=>{
   if(pending>0){ alert('Hang on, photos are still saving.'); return; }
+  if(!(state.address||'').trim()){ alert('Enter the property address first.'); $('finaddress').focus(); return; }
   const b=$('completebtn'); b.disabled=true; b.innerHTML='<span class="spin"></span>Completing…';
   try{
     await syncNow(); if(dirty) throw new Error('Could not save to the cloud. Check your connection and try again.');

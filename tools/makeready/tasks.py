@@ -36,8 +36,11 @@ Items:
 """
 
 
+SIG_V = "2"     # bump to rewrite every stored line (v2, Dec 18 2026: v1 lost most lines to a cut-off reply)
+
+
 def sig(label, fix, note):
-    return hashlib.sha1(("%s\n%s\n%s" % (label, fix, note)).encode()).hexdigest()[:16]
+    return hashlib.sha1(("%s\n%s\n%s\n%s" % (SIG_V, label, fix, note)).encode()).hexdigest()[:16]
 
 
 def wanted(state):
@@ -63,30 +66,43 @@ def wanted(state):
     return out
 
 
+BATCH = 15
+
+
 def write(items):
-    """-> {id: task}. Raises on failure; callers fall back to the standard line."""
+    """-> {id: task}. Raises on failure; callers fall back to the standard line. Sent in small batches with short
+    numbered ids: a 50-item inspection in one call ran past the reply limit and lost every line."""
     import anthropic
     from .. import claude_model
     if not items:
         return {}
     if not os.getenv("ANTHROPIC_API_KEY"):
         raise RuntimeError("no ANTHROPIC_API_KEY")
-    text = PROMPT + "\n".join('- id: %s | room: %s | label: %s | standard: %s | note: %s'
-                              % (i["id"], i["room"], i["label"], i["standard"], i["note"]) for i in items)
     client = anthropic.Anthropic()
-    msg = claude_model.create(client, claude_model.configured("MAKEREADY_TASK_MODEL"), max_tokens=2000,
-                              tools=[TOOL], tool_choice={"type": "tool", "name": "record_tasks"},
-                              messages=[{"role": "user", "content": text}])
-    ids = {i["id"] for i in items}
-    for b in msg.content:
-        if getattr(b, "type", "") == "tool_use":
-            out = {}
-            for t in b.input.get("tasks") or []:
-                task = " ".join(str(t.get("task") or "").replace("\u2014", ", ").split())
-                if t.get("id") in ids and task:
-                    out[t["id"]] = task[:240]
-            return out
-    raise RuntimeError("no task lines returned")
+    out = {}
+    for start in range(0, len(items), BATCH):
+        chunk = items[start:start + BATCH]
+        text = PROMPT + "\n".join('- id: %d | room: %s | label: %s | standard: %s | note: %s'
+                                  % (n + 1, i["room"], i["label"], i["standard"], i["note"]) for n, i in enumerate(chunk))
+        msg = claude_model.create(client, claude_model.configured("MAKEREADY_TASK_MODEL"), max_tokens=4000,
+                                  tools=[TOOL], tool_choice={"type": "tool", "name": "record_tasks"},
+                                  messages=[{"role": "user", "content": text}])
+        got = 0
+        for b in msg.content:
+            if getattr(b, "type", "") == "tool_use":
+                for t in (b.input or {}).get("tasks") or []:
+                    task = " ".join(str(t.get("task") or "").replace("\u2014", ", ").split())
+                    try:
+                        n = int(str(t.get("id")).strip()) - 1
+                    except ValueError:
+                        continue
+                    if 0 <= n < len(chunk) and task:
+                        out[chunk[n]["id"]] = task[:240]
+                        got += 1
+        print("[makeready] task wording: %d of %d lines written (stop: %s)" % (got, len(chunk), getattr(msg, "stop_reason", "")))
+    if not out:
+        raise RuntimeError("no task lines returned")
+    return out
 
 
 def refresh(state):
@@ -98,9 +114,10 @@ def refresh(state):
         got = write(items)
     except Exception as e:  # the standard lines are used instead
         log.warning("make-ready task wording failed: %s", e)
+        print("[makeready] task wording failed: %s" % e)
         return {}
-    # an item Claude skipped keeps the standard line (task "") and isn't sent again until its note changes
-    return {i["id"]: {"task": got.get(i["id"], ""), "src": i["src"]} for i in items}
+    # Only lines Claude actually wrote are stored; a skipped one is asked again next time the scope or report opens.
+    return {i["id"]: {"task": got[i["id"]], "src": i["src"]} for i in items if i["id"] in got}
 
 
 def for_line(state, it, note):

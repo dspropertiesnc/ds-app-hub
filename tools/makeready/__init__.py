@@ -589,6 +589,22 @@ def read_plate(paths, appliance=""):
     raise RuntimeError("Couldn't read the label.")
 
 
+@bp.route("/api/rvmatch")
+def api_rvmatch():
+    """Finish screen: does this address find a Rentvine unit? (The unit data goes there on Complete.)"""
+    street = (request.args.get("address") or "").split(",")[0].strip()[:120]
+    if not street:
+        return jsonify({"matched": False})
+    try:
+        from ..inspections import newprop
+        if not newprop.rv.configured():
+            return jsonify({"matched": None, "detail": "Rentvine isn't connected"})
+        _, unit_id, addr = newprop.unit_for({"address": street})
+        return jsonify({"matched": bool(unit_id), "address": addr or ""})
+    except Exception as e:
+        return jsonify({"matched": None, "detail": str(e)[:200]})
+
+
 @bp.route("/api/plate", methods=["POST"])
 def api_plate():
     d = request.get_json(silent=True) or {}
