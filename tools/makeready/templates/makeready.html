@@ -920,14 +920,19 @@ function itemEl(it){
 function unitData(){ const u=state.unit||(state.unit={}); u.filters=u.filters||[]; u.appl=u.appl||{}; return u; }
 function dataMissing(d){
   const u=unitData();
-  if(d.kind==='filters'){ const rows=u.filters.filter(f=>(f.size||'').trim()||(f.location||'').trim());
+  if(d.kind==='filters'){ if(u.filters_nf) return [];
+    const rows=u.filters.filter(f=>(f.size||'').trim()||(f.location||'').trim());
     if(!rows.length) return ['HVAC filter size and location'];
     return rows.map((f,i)=>((f.size||'').trim()&&(f.location||'').trim())?null:('Filter '+(i+1)+': '+(!(f.size||'').trim()?'size':'location'))).filter(Boolean); }
-  if(d.kind==='text'){ const v=(u[d.id]||{}).v||''; return v.trim()?[]:[d.name]; }
-  const a=u.appl[d.id]||{}; if(a.none) return [];
-  const out=[]; if(!((a.model||'').trim()||a.noplate)) out.push(d.name+' model number (photo the label, or tick none in unit / can\'t read it)');
+  if(d.kind==='text'){ const t=u[d.id]||{}; return ((t.v||'').trim()||t.nf)?[]:[d.name]; }
+  const a=u.appl[d.id]||{}; if(a.none||a.nf) return [];
+  const out=[]; if(!((a.model||'').trim()||a.noplate)) out.push(d.name+' model number (photo the label, or tick none in unit / can\'t read it / couldn\'t find it)');
   if(d.fuel&&!a.fuel) out.push(d.name+': gas or electric'); return out;
 }
+// "Couldn't find it": lets the inspection complete when the shutoff, a unit or the filters can't be found
+function nfChip(on,set,txt){ const c=document.createElement('div'); c.className='chips';
+  const b=document.createElement('button'); b.type='button'; b.textContent=txt; b.className=on?'on':'';
+  b.onclick=()=>{ set(!on); save(); renderWalk(); }; c.appendChild(b); return c; }
 function inp(val, ph, on){ const i=document.createElement('input'); i.type='text'; i.value=val||''; i.placeholder=ph||'';
   i.autocapitalize='characters'; i.addEventListener('input',()=>{ on(i.value); save(); }); i.addEventListener('blur',()=>{ renderJumpOnly(); }); return i; }
 function lab(t){ const l=document.createElement('div'); l.className='lab'; l.textContent=t; return l; }
@@ -936,7 +941,9 @@ function dataEl(d){
   w.className='dblk'+(dataMissing(d).length?'':' ok');
   const head=(t,h)=>{ w.innerHTML='<div class="ilabel">'+esc(t)+(dataMissing(d).length?'':' ✓')+'</div><div class="ihint">'+esc(h)+'</div>'; };
   if(d.kind==='filters'){
-    head(d.name,'Every filter in the unit: size off the filter frame (e.g. 16x25x1) and where it goes. Saved to Rentvine.');
+    head(d.name,u.filters_nf?'Marked: couldn\'t find the filters. The report flags it so the office follows up.':'Every filter in the unit: size off the filter frame (e.g. 16x25x1) and where it goes. Saved to Rentvine.');
+    w.appendChild(nfChip(u.filters_nf,v=>{ u.filters_nf=v; },'Couldn\'t find the filters'));
+    if(u.filters_nf) return w;
     if(!u.filters.length) u.filters.push({size:'',location:''});
     u.filters.forEach((f,i)=>{ const r=document.createElement('div'); r.className='row2';
       r.appendChild(inp(f.size,'Size 16x25x1',v=>{ f.size=v; }));
@@ -949,20 +956,23 @@ function dataEl(d){
   }
   if(d.kind==='text'){
     const t=u[d.id]||(u[d.id]={v:'',p:[]}); t.p=t.p||[];
-    head(d.name,'Saved to Rentvine. Add a photo so the next person can find it.');
+    head(d.name,t.nf?'Marked: couldn\'t find it. The report flags it so the office follows up.':'Saved to Rentvine. Add a photo so the next person can find it.');
+    w.appendChild(nfChip(t.nf,v=>{ t.nf=v; },'Couldn\'t find it'));
+    if(t.nf) return w;
     const i=inp(t.v,d.placeholder||'',v=>{ t.v=v; }); i.autocapitalize='sentences'; i.style.marginTop='8px'; w.appendChild(i);
     if(d.photo) w.appendChild(photoBox(t.p,'d_'+d.id,renderWalk));
     return w;
   }
   // appliance
   const a=u.appl[d.id]||(u.appl[d.id]={none:false,noplate:false,brand:'',model:'',serial:'',fuel:'',p:[]}); a.p=a.p||[];
-  head(d.name,a.none?'Marked: none in this unit.':'Photo the data plate (inside the door, on the back or side, or behind the kick panel). The model and serial fill in from the photo; fix anything it misreads.');
+  head(d.name,a.none?'Marked: none in this unit.':a.nf?'Marked: couldn\'t find it. The report flags it so the office follows up.':'Photo the data plate (inside the door, on the back or side, or behind the kick panel). The model and serial fill in from the photo; fix anything it misreads.');
   const chips=document.createElement('div'); chips.className='chips';
   const chip=(txt,on,fn)=>{ const b=document.createElement('button'); b.type='button'; b.textContent=txt; b.className=on?'on':''; b.onclick=fn; chips.appendChild(b); };
-  chip('None in this unit',a.none,()=>{ a.none=!a.none; save(); renderWalk(); });
-  if(!a.none) chip('Can\'t read the label',a.noplate,()=>{ a.noplate=!a.noplate; save(); renderWalk(); });
+  chip('None in this unit',a.none,()=>{ a.none=!a.none; if(a.none) a.nf=false; save(); renderWalk(); });
+  if(!a.none) chip('Couldn\'t find it',a.nf,()=>{ a.nf=!a.nf; save(); renderWalk(); });
+  if(!a.none&&!a.nf) chip('Can\'t read the label',a.noplate,()=>{ a.noplate=!a.noplate; save(); renderWalk(); });
   w.appendChild(chips);
-  if(a.none) return w;
+  if(a.none||a.nf) return w;
   const pb=photoBox(a.p,'a_'+d.id,()=>{ if(a.p.length&&a.readFor!==a.p[a.p.length-1]) readPlate(d,a); renderWalk(); });
   w.appendChild(pb);
   const msg=document.createElement('div'); msg.className='readmsg'; msg.id='rm_'+d.id; msg.textContent=a.readMsg||''; w.appendChild(msg);
@@ -973,7 +983,7 @@ function dataEl(d){
   cell('Serial #',inp(a.serial,'Serial number',v=>{ a.serial=v; }));
   w.appendChild(g);
   if(d.fuel){ w.appendChild(lab('Fuel (goes on the rental listing)')); const fc=document.createElement('div'); fc.className='chips'; fc.style.marginTop='4px';
-    d.fuel.forEach(f=>{ const b=document.createElement('button'); b.type='button'; b.textContent=f; b.className=a.fuel===f?'on':'';
+    d.fuel.concat(['Not sure']).forEach(f=>{ const b=document.createElement('button'); b.type='button'; b.textContent=f; b.className=a.fuel===f?'on':'';
       b.onclick=()=>{ a.fuel=(a.fuel===f?'':f); save(); renderWalk(); }; fc.appendChild(b); }); w.appendChild(fc); }
   if(a.p.length){ const rb=document.createElement('button'); rb.type='button'; rb.className='add'; rb.textContent='Read the label again';
     rb.onclick=()=>readPlate(d,a,true); w.appendChild(rb); }

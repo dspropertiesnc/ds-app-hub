@@ -580,7 +580,7 @@ def from_makeready(job, address, completed, summary, author=""):
         return store.newprop_for(iid)
     appl = []
     for a in summary.get("appliances") or []:
-        if a.get("none") or not (a.get("model") or a.get("brand") or a.get("serial") or a.get("fuel")):
+        if a.get("none") or a.get("notfound") or not (a.get("model") or a.get("brand") or a.get("serial") or a.get("fuel")):
             continue
         typ = "HVAC" if (a["type"] == "Furnace" and (a.get("fuel") or "").lower() == "heat pump") else a["type"]
         appl.append({"type": typ, "brand": a.get("brand") or "", "model": a.get("model") or "",

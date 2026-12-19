@@ -141,20 +141,27 @@ def unit_summary(state):
     p = dict(CL.PROFILE_DEFAULTS); p.update(state.get("profile") or {})
     u = state.get("unit") or {}
     specs = [d for sec in state.get("sections") or [] for d in sec.get("data") or []]
-    filters = [{"size": (f.get("size") or "").strip(), "location": (f.get("location") or "").strip()}
-               for f in u.get("filters") or [] if (f.get("size") or "").strip() or (f.get("location") or "").strip()]
+    filters = [] if u.get("filters_nf") else [
+        {"size": (f.get("size") or "").strip(), "location": (f.get("location") or "").strip()}
+        for f in u.get("filters") or [] if (f.get("size") or "").strip() or (f.get("location") or "").strip()]
     shut = (u.get("water_shutoff") or {})
     appl = []
     for d in specs:
         if d["kind"] != "appliance":
             continue
         a = (u.get("appl") or {}).get(d["id"]) or {}
-        appl.append({"id": d["id"], "name": d["name"], "type": d["type"], "none": bool(a.get("none")),
-                     "noplate": bool(a.get("noplate")), "brand": (a.get("brand") or "").strip(),
-                     "model": (a.get("model") or "").strip(), "serial": (a.get("serial") or "").strip(),
-                     "fuel": a.get("fuel") or "", "photos": list(a.get("p") or [])})
-    return {"filters": filters, "water_shutoff": (shut.get("v") or "").strip(), "shutoff_photos": list(shut.get("p") or []),
-            "appliances": appl}
+        nf = bool(a.get("nf")) and not a.get("none")
+        fuel = a.get("fuel") or ""
+        appl.append({"id": d["id"], "name": d["name"], "type": d["type"], "none": bool(a.get("none")), "notfound": nf,
+                     "noplate": bool(a.get("noplate")), "brand": "" if nf else (a.get("brand") or "").strip(),
+                     "model": "" if nf else (a.get("model") or "").strip(),
+                     "serial": "" if nf else (a.get("serial") or "").strip(),
+                     "fuel": "" if nf or fuel == "Not sure" else fuel, "fuel_unsure": fuel == "Not sure" and not nf,
+                     "photos": [] if nf else list(a.get("p") or [])})
+    shut_nf = bool(shut.get("nf")) and not (shut.get("v") or "").strip()
+    return {"filters": filters, "filters_notfound": bool(u.get("filters_nf")),
+            "water_shutoff": (shut.get("v") or "").strip(), "water_shutoff_notfound": shut_nf,
+            "shutoff_photos": list(shut.get("p") or []), "appliances": appl}
 
 
 def build(state, photo_dir, out_path, logo_path=None):
@@ -207,16 +214,21 @@ def build(state, photo_dir, out_path, logo_path=None):
                             [[str(i + 1), f["size"], f["location"]] for i, f in enumerate(us["filters"])],
                             [0.4 * inch, 1.6 * inch, 5.0 * inch]))
     story.append(Spacer(1, 6))
-    story.append(Paragraph("<b>Water shutoff:</b> " + escape(us["water_shutoff"] or "not recorded"), S["body"]))
+    if us.get("filters_notfound"):
+        story.append(Paragraph("<b>HVAC filters:</b> couldn't find them during the inspection (follow up)", S["body"]))
+    story.append(Paragraph("<b>Water shutoff:</b> " + escape(us["water_shutoff"] or (
+        "couldn't find it during the inspection (follow up)" if us.get("water_shutoff_notfound") else "not recorded")), S["body"]))
     if us["appliances"]:
         story.append(Spacer(1, 6))
         rows = [["Appliance", "Brand", "Model #", "Serial #", "Fuel"]]
         for a in us["appliances"]:
             if a["none"]:
                 rows.append([a["name"], "None in unit", "", "", ""])
+            elif a.get("notfound"):
+                rows.append([a["name"], "Couldn't find it (follow up)", "", "", ""])
             else:
                 rows.append([a["name"], a["brand"], a["model"] or ("label unreadable" if a["noplate"] else ""),
-                             a["serial"], a["fuel"]])
+                             a["serial"], a["fuel"] or ("not sure" if a.get("fuel_unsure") else "")])
         story.append(_table(rows, [2.0 * inch, 1.2 * inch, 1.6 * inch, 1.5 * inch, 0.8 * inch]))
     plate_photos = [ph(x) for a in us["appliances"] for x in a["photos"][-1:]] + [ph(x) for x in us["shutoff_photos"][:2]]
     grid = _crop_grid([p for p in plate_photos if os.path.exists(p)], 5, 1.4 * inch)

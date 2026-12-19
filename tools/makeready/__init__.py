@@ -360,13 +360,17 @@ def _filing_email(st, us, name):
         "FILING: save the attached PDF as \"%s\" in the shared drive People & Property Files > -Properties- > "
         "%s > Work Orders, Inspections > %s (create that folder if it isn't there). Nothing else to do: "
         "the hub already entered the unit data in Rentvine." % (name, addr, unit_turn_folder(st)), "", "Unit data:"]
+    if us.get("filters_notfound"):
+        lines.append("  HVAC filters: couldn't find them (follow up)")
     for i, f in enumerate(us["filters"]):
         lines.append("  Filter %d: %s, %s" % (i + 1, f["size"], f["location"]))
-    lines.append("  Water shutoff: %s" % (us["water_shutoff"] or "not recorded"))
+    lines.append("  Water shutoff: %s" % (us["water_shutoff"] or (
+        "couldn't find it (follow up)" if us.get("water_shutoff_notfound") else "not recorded")))
     for a in us["appliances"]:
-        lines.append("  %s: %s" % (a["name"], "none in unit" if a["none"] else
+        lines.append("  %s: %s" % (a["name"], "none in unit" if a["none"] else "couldn't find it (follow up)" if a.get("notfound") else
                                    ", ".join(x for x in (a["brand"], a["model"] and "model " + a["model"],
-                                                         a["serial"] and "serial " + a["serial"], a["fuel"]) if x)
+                                                         a["serial"] and "serial " + a["serial"],
+                                                         a["fuel"] or (a.get("fuel_unsure") and "fuel not sure")) if x)
                                    or "label unreadable"))
     return "\n".join(lines)
 
