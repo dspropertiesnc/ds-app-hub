@@ -46,8 +46,10 @@ def wanted(state):
     marks = state.get("marks") or {}
     have = state.get("tasks") or {}
     out = []
+    fixes = sow.current_fixes(state)
     for sec in state.get("sections") or []:
         for it in sec.get("items", []):
+            it = sow.with_current_fix(it, fixes)
             m = marks.get(it["key"]) or {}
             note = (m.get("n") or "").strip()
             if m.get("s") != "flag" or not note or sow.covered(it, marks):
