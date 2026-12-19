@@ -250,3 +250,87 @@ class Reads(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChargeRV(FakeRV):
+    def __init__(self):
+        super().__init__()
+        self.charges = {
+            "8897": {"transactionID": "8897", "transactionTypeID": "1", "leaseID": "169", "amount": "125.00",
+                     "amountPaid": "0.00", "datePosted": "2026-12-31", "chargeAccountID": "136",
+                     "description": "Drywall repair and adhesive residue", "isVoided": "0"},
+            "8898": {"transactionID": "8898", "transactionTypeID": "1", "leaseID": "169", "amount": "144.64",
+                     "amountPaid": "0.00", "datePosted": "2026-12-31", "chargeAccountID": "136",
+                     "description": "Dresser", "isVoided": "0"},
+            "8901": {"transactionID": "8901", "transactionTypeID": "1", "leaseID": "169", "amount": "825.00",
+                     "amountPaid": "825.00", "datePosted": "2026-12-01", "chargeAccountID": "13",
+                     "description": "Rent", "isVoided": "0"},
+        }
+
+    def __call__(self, method, path, params=None, body=None, content_type="application/json"):
+        if path.startswith("/accounting/leases/charges/"):
+            self.calls.append((method, path, params, body))
+            tid = path.rsplit("/", 1)[1]
+            c = self.charges.get(tid)
+            if c is None:
+                return 404, "not found"
+            if method == "GET":
+                return 200, {"transaction": dict(c)}
+            if method == "POST":
+                c.update({"amount": body["amount"], "description": body["description"],
+                          "datePosted": body["datePosted"], "chargeAccountID": body["chargeAccountID"]})
+                return 200, {"transaction": dict(c)}
+            if method == "DELETE":
+                c["isVoided"] = "1"
+                return 200, {"success": True}
+        return super().__call__(method, path, params, body, content_type)
+
+
+class Charges(Base):
+    def setUp(self):
+        super().setUp()
+        self.rv = ChargeRV()
+        p = mock.patch.object(client, "_once", self.rv)
+        p.start()
+        self.p.append(p)
+
+    def deletes(self):
+        return [c for c in self.rv.calls if c[0] == "DELETE"]
+
+    def test_void_needs_confirm(self):
+        err, out = self.tool("rentvine_void_lease_charge", {"transaction_id": 8898})
+        self.assertTrue(err)
+        self.assertEqual(self.deletes(), [])
+
+    def test_void(self):
+        err, out = self.tool("rentvine_void_lease_charge", {"transaction_id": 8898, "lease_id": 169, "confirm": True})
+        self.assertFalse(err, out)
+        self.assertTrue(out["voided"])
+        self.assertTrue(out["charge"]["voided"])
+        err, again = self.tool("rentvine_void_lease_charge", {"transaction_id": 8898, "confirm": True})
+        self.assertTrue(err)
+        self.assertEqual(len(self.deletes()), 1)
+
+    def test_void_refuses_paid_and_wrong_lease(self):
+        err, out = self.tool("rentvine_void_lease_charge", {"transaction_id": 8901, "confirm": True})
+        self.assertTrue(err)
+        err, out = self.tool("rentvine_void_lease_charge", {"transaction_id": 8898, "lease_id": 226, "confirm": True})
+        self.assertTrue(err)
+        self.assertEqual(self.deletes(), [])
+
+    def test_update_keeps_other_fields(self):
+        err, out = self.tool("rentvine_update_lease_charge", {"transaction_id": 8897,
+                                                              "description": "Drywall repair, 3 spots"})
+        self.assertFalse(err, out)
+        self.assertEqual(out["updated"], ["description"])
+        body = [c for c in self.rv.calls if c[0] == "POST"][0][3]
+        self.assertEqual(body, {"datePosted": "2026-12-31", "amount": "125.00", "chargeAccountID": "136",
+                                "description": "Drywall repair, 3 spots"})
+        self.assertEqual(out["after"]["description"], "Drywall repair, 3 spots")
+
+    def test_update_refuses_below_paid_or_nothing(self):
+        err, out = self.tool("rentvine_update_lease_charge", {"transaction_id": 8901, "amount": 500})
+        self.assertTrue(err)
+        err, out = self.tool("rentvine_update_lease_charge", {"transaction_id": 8897})
+        self.assertTrue(err)
+        self.assertEqual([c for c in self.rv.calls if c[0] == "POST"], [])
