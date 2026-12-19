@@ -237,13 +237,33 @@ def unit_for(rc_property):
     m = re.match(r"unit-(\d+)$", sync)
     from .schedule import norm_address
     key = norm_address("%s %s" % (rc_property.get("address") or "", rc_property.get("address_2") or ""))
+    loose = []
     for it in rv._items(rv._get("/properties/units/export", {"pageSize": 2000})):    # default page is 25 rows
         u, p = it.get("unit") or {}, it.get("property") or {}
+        hit = (str(p.get("propertyID") or u.get("propertyID")), str(u.get("unitID")), u.get("address"))
         if m and str(u.get("unitID")) == m.group(1):
-            return str(p.get("propertyID") or u.get("propertyID")), str(u.get("unitID")), u.get("address")
-        if not m and norm_address("%s %s" % (u.get("address") or "", u.get("address2") or "")) == key:
-            return str(p.get("propertyID") or u.get("propertyID")), str(u.get("unitID")), u.get("address")
+            return hit
+        if not m:
+            full = norm_address("%s %s" % (u.get("address") or "", u.get("address2") or ""))
+            if full == key:
+                return hit
+            if _no_suffix(full) == _no_suffix(key):
+                loose.append(hit)
+    # Typed addresses often leave off the street type ("5401 Guida" for 5401 Guida Drive, Dec 18 2026):
+    # accept that only when exactly one Rentvine unit matches.
+    if not m and len(loose) == 1:
+        return loose[0]
     return None, None, None
+
+
+_STREET_TYPES = {"dr", "st", "ave", "rd", "ln", "ct", "cir", "pl", "blvd", "pkwy", "trl", "ter", "way", "hwy", "loop",
+                 "run", "pt", "sq", "xing", "drive", "street", "avenue", "road", "lane", "court", "circle", "place",
+                 "boulevard", "parkway", "trail", "terrace", "highway"}
+
+
+def _no_suffix(norm):
+    """'5401 guida dr' -> '5401 guida'; keeps a unit after the street type ('1010 idlewood dr b' -> '1010 idlewood b')."""
+    return " ".join(w for w in norm.split() if w not in _STREET_TYPES)
 
 
 def unit_fields(unit_id):

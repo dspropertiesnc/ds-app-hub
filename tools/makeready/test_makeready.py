@@ -401,3 +401,15 @@ assert _wh["notfound"] and _hi["fuel"] == "" and _hi["fuel_unsure"]
 _body = _mr._filing_email({"address": "1 A St", "completedAt": "2026-12-19T03:00:00+00:00"}, _us, "x.pdf")
 assert "Water shutoff: couldn't find it" in _body and "Water heater: couldn't find it" in _body and "fuel not sure" in _body
 print("not-found checks OK")
+assert "Water shutoff: couldn't find it" in _body and "Water heater: couldn't find it" in _body and "fuel not sure" in _body
+print("not-found checks OK")
+
+# An address typed without the street type still finds its Rentvine unit, but only when exactly one matches.
+from tools.inspections import newprop as _NP
+_rows = [{"unit": {"unitID": 9, "address": "5401 Guida Drive", "address2": ""}, "property": {"propertyID": 162}},
+         {"unit": {"unitID": 10, "address": "1010 Idlewood Drive", "address2": "Unit B"}, "property": {"propertyID": 5}},
+         {"unit": {"unitID": 11, "address": "1010 Idlewood Drive", "address2": "Unit A"}, "property": {"propertyID": 5}}]
+with _mock.patch.object(_NP.rv, "_get", return_value=_rows), _mock.patch.object(_NP.rv, "_items", side_effect=lambda x: x):
+    assert _NP.unit_for({"address": "5401 Guida"})[1] == "9" and _NP.unit_for({"address": "1010 Idlewood B"})[1] == "10"
+    assert _NP.unit_for({"address": "1010 Idlewood"}) == (None, None, None) and _NP.unit_for({"address": "5104 Guida"}) == (None, None, None)
+print("address match OK")
