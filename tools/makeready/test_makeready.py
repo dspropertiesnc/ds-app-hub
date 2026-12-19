@@ -402,7 +402,6 @@ _body = _mr._filing_email({"address": "1 A St", "completedAt": "2026-12-19T03:00
 assert "Water shutoff: couldn't find it" in _body and "Water heater: couldn't find it" in _body and "fuel not sure" in _body
 print("not-found checks OK")
 assert "Water shutoff: couldn't find it" in _body and "Water heater: couldn't find it" in _body and "fuel not sure" in _body
-print("not-found checks OK")
 
 # An address typed without the street type still finds its Rentvine unit, but only when exactly one matches.
 from tools.inspections import newprop as _NP
